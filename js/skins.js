@@ -607,6 +607,39 @@ export function getSkinThemeColor(skinId) {
 /* ---------- Отрисовка: тело ---------- */
 
 /**
+ * В «плоском» режиме (visual.flatGlow) неоновое свечение тела рисует js/game.js
+ * дешёвыми слоями линии, поэтому дорогое размытие теней в скинах отключается.
+ * Обёртка игнорирует shadowBlur/shadowColor, остальное проксирует как есть.
+ */
+const flatShadowWrappers = new WeakMap();
+
+function flatShadowCtx(ctx) {
+  const cached = flatShadowWrappers.get(ctx);
+  if (cached) return cached;
+  const bound = new Map();
+  const wrapper = new Proxy(ctx, {
+    get(target, prop) {
+      const value = target[prop];
+      if (typeof value !== 'function') return value;
+      let fn = bound.get(prop);
+      if (!fn) {
+        fn = value.bind(target);
+        bound.set(prop, fn);
+      }
+      return fn;
+    },
+    set(target, prop, value) {
+      if (prop === 'shadowBlur') { target.shadowBlur = 0; return true; }
+      if (prop === 'shadowColor') { target.shadowColor = 'transparent'; return true; }
+      target[prop] = value;
+      return true;
+    },
+  });
+  flatShadowWrappers.set(ctx, wrapper);
+  return wrapper;
+}
+
+/**
  * Рисует тело змейки в выбранном скине. Вызывается из js/game.js вместо
  * прежней неоновой линии; тёмный контур и ледяная корка остаются за игрой.
  *
@@ -619,6 +652,7 @@ export function getSkinThemeColor(skinId) {
  */
 export function drawSkinBody(ctx, skinId, worm, pts, cell, visual) {
   if (!ctx || !pts || pts.length === 0) return;
+  if (visual && visual.flatGlow) ctx = flatShadowCtx(ctx);
 
   const v = visual || {};
   const bodyGlow = Math.max(Number(v.bodyGlow) || 6, 3);
@@ -956,6 +990,7 @@ function drawGemSegment(ctx, x, y, r, gem, angle, seed, time, glow) {
  */
 export function drawSkinHead(ctx, skinId, worm, head, dir, perp, cell, visual) {
   if (!ctx || !head || !dir || !perp) return;
+  if (visual && visual.flatGlow) ctx = flatShadowCtx(ctx);
 
   const v = visual || {};
   const headGlow = Math.max(Number(v.headGlow) || 5, 3);

@@ -86,7 +86,9 @@ const UNLOCK_TIME = 0.85;         // вспышка открытия замка,
 const EXIT_MARGIN = 12;        // запас клеток за краем поля для «улёта»
 const PAN_THRESHOLD = 9;       // px: меньше сдвиг — это клик, больше — перетаскивание поля
 const PAN_KEEP_VISIBLE = 72;   // px: сколько поля обязано оставаться в кадре при перетаскивании
-const MAX_DPR = 3;
+// 1.5 достаточно для чёткой картинки на телефоне: DPR 3x только зря
+// расходует память и время GPU (особенно на больших полях)
+const MAX_DPR = 1.5;
 // границы масштаба поля: от «всё поле целиком» до «одна клетка крупно»
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4.5;
@@ -279,8 +281,6 @@ export function createGame(options) {
   const board = { x: 0, y: 0, baseX: 0, baseY: 0, cell: 24, cols: 9, rows: 9, w: 0, h: 0 };
   /** Видимая часть поля в клетках — по ней отсекаем отрисовку на больших уровнях. */
   const cull = { left: 0, right: 0, top: 0, bottom: 0 };
-  /** Приглушение неона кадра: 0 — плотную сетку рисуем без свечения (иначе тормозит). */
-  let frameGlow = 1;
 
   const state = {
     level: clampLevelNumber(config.level),
@@ -316,6 +316,9 @@ export function createGame(options) {
     lastTs: 0,
     bg: null,
     bgDirty: true,
+    grid: null,               // скрытый canvas с подложкой клеток и силуэтом босса
+    gridDirty: true,          // подложку нужно перерисовать (новый уровень)
+    gridPx: 0,                // пикселей на клетку во внутреннем кэше подложки
     destroyed: false,
   };
 
@@ -620,6 +623,8 @@ export function createGame(options) {
     board.baseY = topPad + (view.h - topPad - pad - board.h) / 2;
     applyCamera();
     state.bgDirty = true;
+    // подложка клеток зависит только от маски и плотности пикселей — её
+    // пересобирает buildGridCache() при необходимости (см. gridCacheStale)
   }
 
   /**
@@ -761,33 +766,29 @@ export function createGame(options) {
     state.bgDirty = false;
   }
 
-  /**
-   * Подложка клеток клубка (и силуэт босса). Рисуется прямо на холсте и только
-   * для видимой части поля: на сетках 40x40+ это в разы дешевле отдельного слоя.
-   */
-  function drawCellLayer() {
-    const cell = board.cell;
-    if (!cell || cell <= 0) return;
+  /* ---------- Кэш подложки поля (клетки клубка + силуэт босса) ---------- */
+
+  // лестница разрешений кэша: перестраиваем подложку только при переходе
+  // на соседнюю ступень, а не на каждом кадре зума
+  const GRID_PX_STEPS = [12, 16, 20, 24, 32, 40, 48];
+  const GRID_MAX_SIDE = 1024;
+
+  /** Рисует подложку клеток в произвольный контекст (основной или скрытый). */
+  function paintCells(g, cell, originX, originY, x0, x1, y0, y1) {
     const mask = state.mask;
     if (!mask || !mask.length) return;
     const silhouette = state.silhouette;
 
     const radius = Math.max(1.5, cell * 0.16);
-    const x0 = Math.max(0, Math.floor(cull.left));
-    const x1 = Math.min(board.cols - 1, Math.ceil(cull.right));
-    const y0 = Math.max(0, Math.floor(cull.top));
-    const y1 = Math.min(board.rows - 1, Math.ceil(cull.bottom));
-    if (x1 < x0 || y1 < y0) return;
-
     const pad = cell * 0.06;
     const size = cell * 0.88;
     // на мелких клетках рисуем простыми квадратами без скруглений — заметно быстрее
     const fast = cell < 7;
     const thin = cell >= 5;
 
-    ctx.shadowBlur = 0;
-    ctx.shadowColor = 'transparent';
-    ctx.lineWidth = 1;
+    g.shadowBlur = 0;
+    g.shadowColor = 'transparent';
+    g.lineWidth = 1;
 
     for (let y = y0; y <= y1; y += 1) {
       const maskRow = mask[y];
@@ -797,47 +798,112 @@ export function createGame(options) {
         const inShape = !!shapeRow && shapeRow[x] === 1;
         if (!occupied && !inShape) continue;
 
-        const px = board.x + x * cell;
-        const py = board.y + y * cell;
+        const px = originX + x * cell;
+        const py = originY + y * cell;
 
         // «БОСС»: еле заметная тёмно-неоновая подложка клеток силуэта
         if (inShape) {
-          ctx.fillStyle = 'rgba(160, 107, 255, 0.085)';
+          g.fillStyle = 'rgba(160, 107, 255, 0.085)';
           if (fast) {
-            ctx.fillRect(px + pad, py + pad, size, size);
+            g.fillRect(px + pad, py + pad, size, size);
           } else {
-            roundRect(ctx, px + pad, py + pad, size, size, radius);
-            ctx.fill();
+            roundRect(g, px + pad, py + pad, size, size, radius);
+            g.fill();
             if (thin) {
-              ctx.strokeStyle = 'rgba(190, 150, 255, 0.16)';
-              ctx.stroke();
+              g.strokeStyle = 'rgba(190, 150, 255, 0.16)';
+              g.stroke();
             }
           }
         }
 
         if (occupied) {
           // нейтральная подложка под клетками клубка
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.035)';
+          g.fillStyle = 'rgba(255, 255, 255, 0.035)';
           if (fast) {
-            ctx.fillRect(px + pad, py + pad, size, size);
+            g.fillRect(px + pad, py + pad, size, size);
           } else {
-            roundRect(ctx, px + pad, py + pad, size, size, radius);
-            ctx.fill();
+            roundRect(g, px + pad, py + pad, size, size, radius);
+            g.fill();
             if (thin) {
-              ctx.strokeStyle = 'rgba(120, 170, 220, 0.08)';
-              ctx.stroke();
+              g.strokeStyle = 'rgba(120, 170, 220, 0.08)';
+              g.stroke();
             }
           }
         } else if (inShape) {
           // пустая клетка силуэта: точка, чтобы форма читалась,
           // даже когда часть змеек уже уползла
-          ctx.fillStyle = 'rgba(200, 160, 255, 0.32)';
-          ctx.beginPath();
-          ctx.arc(px + cell * 0.5, py + cell * 0.5, Math.max(1, cell * 0.06), 0, Math.PI * 2);
-          ctx.fill();
+          g.fillStyle = 'rgba(200, 160, 255, 0.32)';
+          g.beginPath();
+          g.arc(px + cell * 0.5, py + cell * 0.5, Math.max(1, cell * 0.06), 0, Math.PI * 2);
+          g.fill();
         }
       }
     }
+  }
+
+  /** Нужное разрешение кэша подложки (пикселей на клетку). */
+  function gridCacheTargetPx() {
+    const deviceCell = Math.max(1, board.cell * (view.dpr || 1));
+    let px = GRID_PX_STEPS[GRID_PX_STEPS.length - 1];
+    for (let i = 0; i < GRID_PX_STEPS.length; i += 1) {
+      if (GRID_PX_STEPS[i] >= deviceCell) {
+        px = GRID_PX_STEPS[i];
+        break;
+      }
+    }
+    // очень большие поля ограничиваем по размеру холста
+    const limit = GRID_MAX_SIDE / Math.max(1, board.cols, board.rows);
+    return Math.max(4, Math.min(px, limit));
+  }
+
+  /**
+   * Подложка клеток и силуэт босса статичны для уровня, поэтому рисуем их
+   * один раз в скрытый canvas. В основном цикле остаётся один drawImage.
+   */
+  function buildGridCache() {
+    const mask = state.mask;
+    const cols = Math.max(1, board.cols);
+    const rows = Math.max(1, board.rows);
+    if (!mask || !mask.length) {
+      state.grid = null;
+      state.gridDirty = false;
+      return;
+    }
+
+    const px = gridCacheTargetPx();
+    const w = Math.max(1, Math.ceil(cols * px));
+    const h = Math.max(1, Math.ceil(rows * px));
+    if (!state.grid) state.grid = document.createElement('canvas');
+    if (state.grid.width !== w || state.grid.height !== h) {
+      state.grid.width = w;
+      state.grid.height = h;
+    }
+    const gctx = state.grid.getContext('2d');
+    if (!gctx) {
+      state.grid = null;
+      state.gridDirty = false;
+      return;
+    }
+
+    gctx.setTransform(1, 0, 0, 1, 0, 0);
+    gctx.clearRect(0, 0, w, h);
+    paintCells(gctx, px, 0, 0, 0, cols - 1, 0, rows - 1);
+
+    state.gridPx = px;
+    state.gridDirty = false;
+  }
+
+  /** Пора ли перерисовать кэш подложки (новый уровень или сменился масштаб). */
+  function gridCacheStale() {
+    if (!state.grid || state.gridDirty) return true;
+    const px = gridCacheTargetPx();
+    return Math.abs(px - state.gridPx) > 0.5;
+  }
+
+  /** Подложка клеток в основном цикле — один drawImage из кэша. */
+  function drawCellLayer() {
+    if (!state.grid) return;
+    ctx.drawImage(state.grid, board.x, board.y, board.cols * board.cell, board.rows * board.cell);
   }
 
   /* ---------- События для main.js ---------- */
@@ -992,6 +1058,55 @@ export function createGame(options) {
     for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i].x, points[i].y);
   }
 
+  /**
+   * Быстрый «многослойный неон» вместо дорогого ctx.shadowBlur:
+   * широкий полупрозрачный ореол + средний слой + аура вокруг головы.
+   * Аддитивное смешивание даёт яркое свечение, а линия рисуется в разы дешевле тени.
+   */
+  function drawWormGlow(pts, cell, color, strength) {
+    if (!color || pts.length === 0) return;
+    const boost = Math.max(0, strength === undefined ? 1 : strength);
+    if (boost <= 0.02) return;
+
+    const base = cell * 0.66;
+    // «толщина» ореола привязана к клетке: на плотных полях мелкие змейки
+    // не сливаются в одно пятно, на крупных — свечение заметное
+    const extra = Math.min(12, Math.max(3, cell * 0.42));
+    const head = pts[0];
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.globalCompositeOperation = 'lighter';
+
+    // внешний ореол
+    ctx.globalAlpha = 0.22 * boost;
+    ctx.lineWidth = base + extra;
+    tracePath(pts);
+    ctx.stroke();
+
+    // среднее свечение
+    ctx.globalAlpha = 0.45 * boost;
+    ctx.lineWidth = base + extra * 0.45;
+    tracePath(pts);
+    ctx.stroke();
+
+    // мягкая аура вокруг головы: широкое пятно + небольшое яркое ядро
+    ctx.globalAlpha = 0.16 * boost;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, cell * 0.86, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = 0.12 * boost;
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, cell * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
   /** Напарница змейки под курсором — подсвечиваем обе, чтобы связь была видна. */
   function isPairMateOfHover(worm) {
     if (!hoverWorm || hoverWorm === worm) return false;
@@ -1039,6 +1154,27 @@ export function createGame(options) {
     }));
     if (pts.length === 0) return;
 
+    // Отсечение невидимых змеек по габаритному прямоугольнику (viewport culling).
+    // Запас учитывает свечение, голову, иконки ключа/замка и бейдж «Zzz».
+    let minX = pts[0].x;
+    let maxX = pts[0].x;
+    let minY = pts[0].y;
+    let maxY = pts[0].y;
+    for (let i = 1; i < pts.length; i += 1) {
+      const p = pts[i];
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+    const cullPad = Math.max(28, cell * 1.8);
+    if (
+      maxX + cullPad < 0 || minX - cullPad > view.w ||
+      maxY + cullPad < 0 || minY - cullPad > view.h
+    ) {
+      return;
+    }
+
     const dir = worm.direction;
     const perp = { x: -dir.y, y: dir.x };
     const moving = worm.state === 'moving' || worm.state === 'charge';
@@ -1052,14 +1188,19 @@ export function createGame(options) {
     // вспышка пробуждения кратко усиливает неон
     const wakeBoost = worm.wakeT > 0 ? Math.min(1, worm.wakeT / WAKE_TIME) : 0;
     const glowScale = sleeping ? SLEEP_DIM : 1 + wakeBoost * 0.6;
-    // неон светится на всех уровнях, даже когда клетки мелкие (уровни 16+);
-    // на плотных полях с сотнями змеек свечение выключаем — иначе телефон тормозит
-    const bodyGlow = Math.max(cell * (moving ? 0.7 : 0.4), 5) * glowScale * frameGlow;
-    const headGlow = Math.max(cell * 0.55, 4) * glowScale * frameGlow;
+    // неон светится на всех уровнях, даже когда клетки мелкие;
+    // свечение теперь дешёвое (два прохода без shadowBlur), поэтому не отключаем его
+    const bodyGlow = Math.max(cell * (moving ? 0.7 : 0.4), 5) * glowScale;
+    const headGlow = Math.max(cell * 0.55, 4) * glowScale;
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    // неоновое свечение: два обычных прохода линии без shadowBlur (быстро
+    // даже на 100-х уровнях, где на поле сотни змеек). Рисуем под тёмным
+    // контуром, чтобы ореол оставался снаружи, а зазор между змейками — чётким.
+    drawWormGlow(pts, cell, worm.color, glowScale);
 
     // тёмный контур: даёт чёткий зазор между соседними змейками на плотной сетке
     ctx.globalAlpha = 1;
@@ -1086,7 +1227,7 @@ export function createGame(options) {
     // тело в выбранном скине (по умолчанию — неоновое тело змейки)
     const skinId = getActiveSkinId();
     const nowSec = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
-    const visual = { bodyGlow, headGlow, sleeping, moving, time: nowSec };
+    const visual = { bodyGlow, headGlow, sleeping, moving, time: nowSec, flatGlow: true };
     drawSkinBody(ctx, skinId, worm, pts, cell, visual);
 
     // ледяная корка, блики и кристаллы поверх тела (голова рисуется следом)
@@ -1229,8 +1370,11 @@ export function createGame(options) {
   /** Глазки-сердечки для скина «Влюблённые». */
   function drawHeartEye(x, y, r) {
     ctx.save();
-    ctx.shadowColor = '#ff2f7d';
-    ctx.shadowBlur = Math.max(3, r * 2.2);
+    // неоновый ореол сердечка без shadowBlur — глазки есть у каждой змейки
+    ctx.fillStyle = 'rgba(255, 47, 125, 0.32)';
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.45, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(x, y + r * 0.8);
@@ -1239,7 +1383,6 @@ export function createGame(options) {
     ctx.closePath();
     ctx.fill();
     // тонкая тёмная обводка — сердечко читается и на светлых оттенках
-    ctx.shadowBlur = 0;
     ctx.strokeStyle = 'rgba(58, 15, 34, 0.55)';
     ctx.lineWidth = Math.max(0.6, r * 0.16);
     ctx.stroke();
@@ -1273,38 +1416,37 @@ export function createGame(options) {
   /** Полупрозрачная ледяная корка на теле змейки + белые блики и кристаллы. */
   function drawIceShell(worm, pts, cell, alpha) {
     if (alpha <= 0.02 || pts.length === 0) return;
-    const glow = Math.max(cell * 0.7, 5);
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // голубое свечение вокруг ледяной змейки
+    // голубое свечение вокруг ледяной змейки: два дешёвых прохода линии
+    ctx.globalAlpha = alpha * 0.3;
+    ctx.strokeStyle = 'rgba(143, 232, 255, 0.55)';
+    ctx.lineWidth = cell * 0.98;
+    tracePath(pts);
+    ctx.stroke();
+
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = 'rgba(160, 235, 255, 0.4)';
-    ctx.shadowColor = '#8fe8ff';
-    ctx.shadowBlur = glow;
     ctx.lineWidth = cell * 0.78;
     tracePath(pts);
     ctx.stroke();
 
     // сама ледяная корка
     ctx.strokeStyle = 'rgba(160, 235, 255, 0.55)';
-    ctx.shadowBlur = glow * 0.6;
     ctx.lineWidth = cell * 0.64;
     tracePath(pts);
     ctx.stroke();
 
     // белый блик по спине — «мокрый лёд»
-    ctx.shadowColor = '#ffffff';
-    ctx.shadowBlur = glow * 0.45;
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.lineWidth = Math.max(1.2, cell * 0.16);
     tracePath(pts);
     ctx.stroke();
 
     // трещины и ледяные кристаллы поверх сегментов
-    ctx.shadowBlur = 0;
     const step = cell < 18 ? 2 : 1;
     for (let i = 0; i < pts.length; i += step) {
       const p = pts[i];
@@ -1343,8 +1485,6 @@ export function createGame(options) {
     ctx.translate(x, y);
     ctx.rotate(angle);
     ctx.globalAlpha = alpha;
-    ctx.shadowColor = '#9fe9ff';
-    ctx.shadowBlur = Math.max(2, size * 1.2);
     ctx.fillStyle = 'rgba(235, 252, 255, 0.92)';
     ctx.beginPath();
     ctx.moveTo(0, -size);
@@ -1353,7 +1493,6 @@ export function createGame(options) {
     ctx.lineTo(-size * 0.36, 0);
     ctx.closePath();
     ctx.fill();
-    ctx.shadowBlur = 0;
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
     ctx.lineWidth = Math.max(0.7, size * 0.16);
     ctx.stroke();
@@ -1365,14 +1504,15 @@ export function createGame(options) {
     if (alpha <= 0.02) return;
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.strokeStyle = 'rgba(160, 235, 255, 0.55)';
-    ctx.shadowColor = '#8fe8ff';
-    ctx.shadowBlur = Math.max(cell * 0.5, 4);
-    ctx.lineWidth = Math.max(1.6, cell * 0.12);
+    // дешёвый ореол инея: широкое полупрозрачное кольцо + яркий ободок
+    ctx.strokeStyle = 'rgba(143, 232, 255, 0.55)';
+    ctx.lineWidth = Math.max(4, cell * 0.34);
     ctx.beginPath();
     ctx.arc(head.x, head.y, cell * 0.4, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.shadowBlur = 0;
+    ctx.strokeStyle = 'rgba(160, 235, 255, 0.75)';
+    ctx.lineWidth = Math.max(1.6, cell * 0.12);
+    ctx.stroke();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.6)';
     ctx.lineWidth = Math.max(1, cell * 0.06);
     ctx.beginPath();
@@ -1481,6 +1621,14 @@ export function createGame(options) {
       const r = Math.max(cell * 0.42, 8);
       const bx = hx;
       const by = hy - cell * 0.7 - r;
+      // отсечение: бейджи далеко за экраном не рисуем
+      const badgePad = r * 4;
+      if (
+        bx + badgePad < 0 || bx - badgePad > view.w ||
+        by + badgePad < 0 || by - badgePad > view.h
+      ) {
+        continue;
+      }
       const pulse = 0.5 + 0.5 * Math.sin(state.time * 3.4 + (worm.id || 1));
       const scale = Math.max(0.85, Math.min(1.5, cell / 22));
       // «засыпание обратно» после ошибки игрока: секундный всплеск «Zzz»
@@ -1498,15 +1646,18 @@ export function createGame(options) {
       ctx.arc(bx, by, r * (1.26 + 0.16 * boost), 0, Math.PI * 2);
       ctx.fill();
 
-      // неоновый ободок в цвете змейки — сразу видно, кого нужно выпускать
+      // неоновый ободок в цвете змейки — сразу видно, кого нужно выпускать.
+      // Свечение — широкое полупрозрачное кольцо, без дорогого shadowBlur.
       ctx.strokeStyle = worm.color;
-      ctx.shadowColor = worm.color;
-      ctx.shadowBlur = (7 + 5 * pulse + 12 * boost) * scale;
-      ctx.lineWidth = Math.max(1.6, r * (0.2 + 0.12 * boost));
+      const ringW = Math.max(1.6, r * (0.2 + 0.12 * boost));
+      ctx.globalAlpha = Math.min(1, 0.2 + 0.14 * pulse + 0.22 * boost);
+      ctx.lineWidth = ringW + 6 * scale;
       ctx.beginPath();
       ctx.arc(bx, by, r, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = ringW;
+      ctx.stroke();
 
       // цифра оставшихся ходов — в цвете змейки, с тёмной обводкой для читаемости
       const digitSize = Math.round(r * (1.25 + 0.3 * boost));
@@ -1518,10 +1669,7 @@ export function createGame(options) {
       ctx.strokeStyle = 'rgba(6, 10, 16, 0.95)';
       ctx.strokeText(String(worm.sleepMoves), bx, by + r * 0.06);
       ctx.fillStyle = worm.color;
-      ctx.shadowColor = worm.color;
-      ctx.shadowBlur = (5 + 5 * pulse + 10 * boost) * scale;
       ctx.fillText(String(worm.sleepMoves), bx, by + r * 0.06);
-      ctx.shadowBlur = 0;
 
       // плавающие «Zzz» — того же цвета, с тёмной обводкой; поднимаются и тают
       const letters = ['Z', 'z', 'z'];
@@ -1541,14 +1689,10 @@ export function createGame(options) {
         ctx.strokeStyle = 'rgba(6, 10, 16, 0.92)';
         ctx.strokeText(letters[k], lx, ly);
         ctx.fillStyle = worm.color;
-        ctx.shadowColor = worm.color;
-        ctx.shadowBlur = Math.max(3, size * (0.7 + 0.7 * boost));
         ctx.fillText(letters[k], lx, ly);
       }
 
       ctx.globalAlpha = 1;
-      ctx.shadowBlur = 0;
-      ctx.shadowColor = 'transparent';
       ctx.restore();
     }
   }
@@ -1693,6 +1837,14 @@ export function createGame(options) {
         pulse: 0.5 + 0.5 * Math.sin(state.time * 3.4 + worm.pairId * 1.7),
         lit: hoverWorm !== null && hoverWorm !== undefined && hoverWorm.pairId === worm.pairId,
       };
+      // отсечение: связки целиком за экраном не рисуем
+      const pad = Math.max(30, cell * 2);
+      if (
+        Math.max(info.ax, info.bx) + pad < 0 || Math.min(info.ax, info.bx) - pad > view.w ||
+        Math.max(info.ay, info.by) + pad < 0 || Math.min(info.ay, info.by) - pad > view.h
+      ) {
+        continue;
+      }
       callback(info);
     }
   }
@@ -1728,24 +1880,24 @@ export function createGame(options) {
       ctx.lineTo(info.bx, info.by);
       ctx.stroke();
 
-      // 2-й слой: яркая неоновая полоса с сильным свечением
+      // 2-й слой: яркая неоновая полоса. Свечение — широкая полупрозрачная
+      // линия того же градиента (без shadowBlur: кабелей может быть много).
       const grad = ctx.createLinearGradient(info.ax, info.ay, info.bx, info.by);
       grad.addColorStop(0, info.worm.color);
       grad.addColorStop(0.5, '#00f5d4');
       grad.addColorStop(1, info.mate.color);
       ctx.strokeStyle = grad;
-      ctx.globalAlpha = 1;
-      ctx.shadowColor = info.lit ? '#ffd700' : '#00f5d4';
-      ctx.shadowBlur = (12 + 8 * info.pulse) * glowBoost;
-      ctx.lineWidth = 3.5 * scale * (1 + 0.1 * info.pulse);
+      ctx.globalAlpha = Math.min(1, 0.26 * glowBoost + 0.1 * info.pulse);
+      ctx.lineWidth = 11 * scale * (1 + 0.14 * info.pulse);
       ctx.beginPath();
       ctx.moveTo(info.ax, info.ay);
       ctx.lineTo(info.bx, info.by);
       ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 3.5 * scale * (1 + 0.1 * info.pulse);
+      ctx.stroke();
 
       // 3-й слой: тонкая белая сердцевина — «жила» кабеля
-      ctx.shadowBlur = 2;
-      ctx.shadowColor = '#ffffff';
       ctx.globalAlpha = 0.95;
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 1.5 * scale;
@@ -1759,14 +1911,16 @@ export function createGame(options) {
       const sx = info.ax + dx * t;
       const sy = info.ay + dy * t;
       const sparkR = 3.4 * scale;
+      ctx.globalAlpha = Math.min(1, 0.3 * glowBoost);
+      ctx.fillStyle = '#00f5d4';
+      ctx.beginPath();
+      ctx.arc(sx, sy, sparkR * 2.4, 0, Math.PI * 2);
+      ctx.fill();
       ctx.globalAlpha = 1;
-      ctx.shadowColor = '#00f5d4';
-      ctx.shadowBlur = 14 * glowBoost;
       ctx.fillStyle = '#9ffff0';
       ctx.beginPath();
       ctx.arc(sx, sy, sparkR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.shadowBlur = 0;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.arc(sx, sy, sparkR * 0.5, 0, Math.PI * 2);
@@ -1801,17 +1955,18 @@ export function createGame(options) {
         ctx.arc(end.x, end.y, ring * 1.5, 0, Math.PI * 2);
         ctx.fill();
 
-        // яркий неоновый ободок
+        // яркий неоновый ободок: широкое полупрозрачное кольцо + чёткая линия
         ctx.strokeStyle = end.color;
-        ctx.shadowColor = end.color;
-        ctx.shadowBlur = 10 * (info.lit ? 1.4 : 1);
-        ctx.lineWidth = 2.6 * scale;
+        ctx.globalAlpha = Math.min(1, 0.3 * (info.lit ? 1.4 : 1));
+        ctx.lineWidth = 2.6 * scale + 6;
         ctx.beginPath();
         ctx.arc(end.x, end.y, ring, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2.6 * scale;
+        ctx.stroke();
 
         // белая точка в центре узла
-        ctx.shadowBlur = 0;
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(end.x, end.y, ring * 0.42, 0, Math.PI * 2);
@@ -1833,10 +1988,17 @@ export function createGame(options) {
 
   /** Контрастная иконка ключа: тёмная обводка + неоновое свечение цвета связки. */
   function drawKeyIcon(x, y, r, color, lit, pulse) {
-    const glow = r * (lit ? 1.7 : 1.05) * (1 + 0.25 * pulse);
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    // дешёвый неоновый ореол вместо shadowBlur (под тёмной подложкой)
+    ctx.globalAlpha = Math.min(1, 0.2 * (lit ? 1.6 : 1) + 0.12 * pulse);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
     // тёмная подложка — ключ читается на любом теле
     ctx.shadowBlur = 0;
@@ -1863,8 +2025,6 @@ export function createGame(options) {
 
     // 2) неоновая сердцевина ключа
     ctx.strokeStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = glow;
     ctx.lineWidth = Math.max(1.1, r * 0.19);
     ctx.beginPath();
     ctx.arc(ringX, y, ringR, 0, Math.PI * 2);
@@ -1883,7 +2043,6 @@ export function createGame(options) {
 
   /** Контрастная иконка замка: тёмная окантовка, цепь и свечение цвета связки. */
   function drawLockIcon(x, y, r, color, lit, pulse) {
-    const glow = r * (lit ? 1.8 : 1.1) * (1 + 0.25 * pulse);
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -1895,17 +2054,18 @@ export function createGame(options) {
     ctx.arc(x, y, r * 1.16, 0, Math.PI * 2);
     ctx.fill();
 
-    // звенья цепи по бокам замка
+    // звенья цепи по бокам замка: дешёвый ореол + тонкая линия
     ctx.strokeStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = glow * 0.8;
-    ctx.lineWidth = Math.max(1, r * 0.13);
     for (let s = -1; s <= 1; s += 2) {
+      ctx.globalAlpha = 0.3;
+      ctx.lineWidth = Math.max(1, r * 0.13) + 4;
       ctx.beginPath();
       ctx.arc(x + s * r * 1.28, y + r * 0.16, r * 0.16, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = Math.max(1, r * 0.13);
+      ctx.stroke();
     }
-    ctx.shadowBlur = 0;
 
     // дужка замка: сначала тёмный контур, затем цветная дуга
     const shackleY = y - r * 0.26;
@@ -1930,13 +2090,14 @@ export function createGame(options) {
     ctx.lineTo(x + shackleR, y + r * 0.04);
     ctx.stroke();
 
-    // корпус замка: яркая заливка + тёмная окантовка
-    ctx.shadowColor = color;
-    ctx.shadowBlur = glow;
+    // корпус замка: ореол, яркая заливка + тёмная окантовка
     ctx.fillStyle = color;
+    ctx.globalAlpha = Math.min(1, 0.22 * (lit ? 1.3 : 1) + 0.1 * pulse);
+    roundRect(ctx, x - r * 0.82, y - r * 0.28, r * 1.64, r * 1.38, r * 0.32);
+    ctx.fill();
+    ctx.globalAlpha = 1;
     roundRect(ctx, x - r * 0.56, y - r * 0.02, r * 1.12, r * 0.86, r * 0.2);
     ctx.fill();
-    ctx.shadowBlur = 0;
     ctx.strokeStyle = '#070b11';
     ctx.lineWidth = Math.max(1.4, r * 0.26);
     ctx.stroke();
@@ -1995,15 +2156,17 @@ export function createGame(options) {
     const fade = 1 - p;
 
     ctx.save();
-    ctx.globalAlpha = fade * 0.9;
-    ctx.strokeStyle = '#ffffff';
-    ctx.shadowColor = color;
-    ctx.shadowBlur = Math.max(4, cell * 0.8) * fade;
-    ctx.lineWidth = Math.max(1.4, cell * 0.1);
+    // кольцо вспышки: широкий цветной ореол + белая линия (без shadowBlur)
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = fade * 0.35;
+    ctx.lineWidth = Math.max(1.4, cell * 0.1) + 7;
     ctx.beginPath();
     ctx.arc(anchor.x, anchor.y, cell * (0.35 + p * 0.9), 0, Math.PI * 2);
     ctx.stroke();
-    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ffffff';
+    ctx.globalAlpha = fade * 0.9;
+    ctx.lineWidth = Math.max(1.4, cell * 0.1);
+    ctx.stroke();
 
     // разлетающиеся звенья цепи
     for (let k = 0; k < 5; k += 1) {
@@ -2014,8 +2177,6 @@ export function createGame(options) {
       const y = anchor.y + Math.sin(angle) * dist - cell * 0.25 * p;
       ctx.globalAlpha = fade;
       ctx.fillStyle = k % 2 === 0 ? '#ffffff' : color;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = Math.max(3, cell * 0.35) * fade;
       ctx.beginPath();
       ctx.arc(x, y, Math.max(1.4, cell * 0.09) * (1 - p * 0.4), 0, Math.PI * 2);
       ctx.fill();
@@ -2043,18 +2204,19 @@ export function createGame(options) {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.setLineDash([cell * 0.24, cell * 0.2]);
-    ctx.globalAlpha = 0.55 + 0.35 * pulse;
     ctx.strokeStyle = color;
-    ctx.shadowColor = color;
-    ctx.shadowBlur = Math.max(6, cell * 0.7);
     ctx.lineWidth = Math.max(1.6, cell * 0.09);
+    // дешёвое свечение: сначала широкая полупрозрачная связка, затем яркая
+    ctx.globalAlpha = 0.28 + 0.18 * pulse;
+    ctx.lineWidth = Math.max(1.6, cell * 0.09) + 7;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
+    ctx.globalAlpha = 0.55 + 0.35 * pulse;
+    ctx.lineWidth = Math.max(1.6, cell * 0.09);
+    ctx.stroke();
     ctx.setLineDash([]);
-    ctx.shadowBlur = 0;
-    ctx.shadowColor = 'transparent';
     ctx.restore();
   }
 
@@ -2080,17 +2242,6 @@ export function createGame(options) {
     return false;
   }
 
-  /** Сколько змеек реально попадает в кадр — от этого зависит неоновое свечение. */
-  function countVisibleWorms() {
-    let visible = 0;
-    for (let i = 0; i < state.worms.length; i += 1) {
-      const worm = state.worms[i];
-      if (worm.state === 'gone') continue;
-      if (worm.state === 'capturing' || wormInView(worm)) visible += 1;
-    }
-    return visible;
-  }
-
   function draw() {
     if (!view.w || !view.h || !view.scale) return;
     ctx.setTransform(view.scale, 0, 0, view.scale, 0, 0);
@@ -2101,11 +2252,6 @@ export function createGame(options) {
     // видимая часть поля в клетках — по ней отсекаем отрисовку больших уровней
     updateCullBounds();
 
-    // плотные поля рисуем без неонового свечения: иначе телефон начинает тормозить.
-    // Считаем именно видимых змеек: на большом поле при приближении их немного
-    const visibleWorms = countVisibleWorms();
-    frameGlow = visibleWorms > 150 && board.cell < 14 ? 0 : 1;
-
     // «Ключ и Замок»: подсветка второго конца связки при наведении
     hoverLockMate = findKeyLockMate(hoverWorm);
 
@@ -2113,7 +2259,9 @@ export function createGame(options) {
     if (state.shake > 0) ctx.translate(state.shakeX, state.shakeY);
 
     if (state.bg) ctx.drawImage(state.bg, 0, 0, view.w, view.h);
-    // подложка клеток рисуется вместе с полем (и только в видимой части)
+    // подложка клеток (кэш в скрытом canvas): пересобираем только при смене
+    // уровня/масштаба, в кадре — один drawImage
+    if (gridCacheStale()) buildGridCache();
     drawCellLayer();
 
     for (let i = 0; i < state.worms.length; i += 1) {
@@ -2648,6 +2796,8 @@ export function createGame(options) {
     state.shapeName = level.shapeName || '';
     // «БОСС»-уровень: маска силуэта для подсветки поля и флаг для текста победы
     state.silhouette = Array.isArray(level.silhouette) ? level.silhouette : null;
+    // силуэт/маска нового уровня — подложку кэшируем заново
+    state.gridDirty = true;
     state.isBoss = level.isBoss !== undefined
       ? !!level.isBoss
       : ((level.levelNumber || 0) % 10 === 0);
@@ -3390,6 +3540,7 @@ export function createGame(options) {
       if (measure()) {
         layoutBoard();
         state.bgDirty = true;
+        state.gridDirty = true;
         draw();
       }
     },
