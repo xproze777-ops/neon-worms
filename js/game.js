@@ -52,6 +52,12 @@
  * (или попадает в сачок), замок открывается со вспышкой и змейка снова свободна.
  * «Сачок» берёт и запертую змейку, «Подсказка» и «Разворот» её игнорируют.
  * При наведении мыши подсвечиваются оба конца связки, между ними бежит пунктир.
+ *
+ * «Комбо» за скорость: если змейки уходят (или ловятся сачком) чаще, чем раз
+ * в 2.2 с, звук ухода поднимается по мажорной пентатонике (до 12 шагов),
+ * с 3-го шага добавляется тихий обертон на октаву выше. Ошибка с потерей
+ * сердца, новый уровень и рестарт сбрасывают серию. Парная змейка (pairId)
+ * считается одним шагом и звучит восходящим двойным аккордом.
  */
 
 import { getLevel, getDailyLevel, TOTAL_LEVELS } from './levels.js';
@@ -83,6 +89,13 @@ const SLEEP_BOOST_TIME = 0.9;     // всплеск «Zzz» после ошиб�
 const LOCK_SHAKE_TIME = 0.55;     // покачивание запертой змейки от тапа, сек
 const LOCK_SHAKE_STEP = 0.11;     // амплитуда покачивания запертой змейки, в клетках
 const UNLOCK_TIME = 0.85;         // вспышка открытия замка, сек
+// «Комбо»: быстрые уборки змеек подряд — звук поднимается по нотам
+const COMBO_WINDOW = 2200;        // мс: уборки чаще — шаг комбо растёт, реже — серия сбрасывается
+const COMBO_MAX = 12;             // потолок серии: выше звук ушёл бы в ультразвук
+const COMBO_PAIR_GAP = 0.07;      // с: задержка второй ноты за парную змейку (двойной аккорд)
+const COMBO_BASE_FREQ = 330;      // Гц: базовая нота серии
+// мажорная пентатоника с октавами — серия из 10–12 змеек звучит музыкально
+const COMBO_SEMITONES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26];
 const EXIT_MARGIN = 12;        // запас клеток за краем поля для «улёта»
 const PAN_THRESHOLD = 9;       // px: меньше сдвиг — это клик, больше — перетаскивание поля
 const PAN_KEEP_VISIBLE = 72;   // px: сколько поля обязано оставаться в кадре при перетаскивании
@@ -309,6 +322,9 @@ export function createGame(options) {
     shakeX: 0,
     shakeY: 0,
     time: 0,                  // общее время анимаций (пульсация неоновой нити)
+    // «Комбо»: сколько змеек убрано подряд быстро и когда ушла последняя
+    comboCount: 0,
+    lastClearTime: 0,
     hint: 0,
     boosterMode: null,        // null | 'net' | 'flip' — режим выбора цели
     lockTipShown: false,      // «Ключ и Замок»: подсказку на уровне показываем один раз
@@ -485,7 +501,13 @@ export function createGame(options) {
     osc.stop(start + duration + 0.03);
   }
 
-  function playSound(name) {
+  /**
+   * Короткий звук игры.
+   * @param {string} name
+   * @param {number} [comboStep] для 'clear': номер шага серии (1..COMBO_MAX)
+   * @param {number} [extraDelay] для 'clear': задержка ноты, сек
+   */
+  function playSound(name, comboStep, extraDelay) {
     if (state.muted) return;
     if (name === 'move') {
       tone(620, 0.1, 'triangle', 0.05, 0);
@@ -549,6 +571,65 @@ export function createGame(options) {
       tone(640, 0.07, 'square', 0.035, 0);
       tone(920, 0.1, 'triangle', 0.04, 0.06);
       tone(1240, 0.16, 'sine', 0.035, 0.13);
+    } else if (name === 'clear') {
+      // змейка благополучно ушла: нота мажорной пентатоники, каждый шаг серии — выше
+      const step = Math.max(1, Math.min(COMBO_MAX, Math.floor(Number(comboStep) || 1)));
+      const freq = COMBO_BASE_FREQ * Math.pow(2, COMBO_SEMITONES[step - 1] / 12);
+      const delay = Math.max(0, Number(extraDelay) || 0);
+      tone(freq, 0.16, 'sine', 0.05, delay);
+      if (step >= 3) {
+        // мягкий обертон на октаву выше: тихий и быстро затухает — чувствуется разгон серии
+        tone(freq * 2, 0.09, 'sine', 0.016, delay + 0.008);
+      }
+    }
+  }
+
+  /* ---------- Комбо: быстрый уход змеек подряд ---------- */
+
+  let comboPairId = null;   // pairId, за который шаг комбо уже засчитан
+  let comboPairAt = 0;      // когда это было (performance.now)
+
+  /** Сбрасывает серию: ошибка, новый уровень или рестарт. */
+  function resetCombo() {
+    state.comboCount = 0;
+    state.lastClearTime = 0;
+    comboPairId = null;
+    comboPairAt = 0;
+  }
+
+  /**
+   * Змейка успешно ушла с поля (уползла или поймана сачком).
+   * Уборки подряд чаще COMBO_WINDOW растят comboCount, звук поднимается
+   * по мажорной пентатонике. Пара по неоновой нити — один шаг и двойной аккорд.
+   */
+  function registerClear(worm) {
+    const now = performance.now();
+    const pairId = worm && worm.pairId !== undefined ? worm.pairId : null;
+
+    // вторая змейка пары: шаг комбо уже засчитан за первую, звук тоже отыграл
+    if (pairId !== null && pairId === comboPairId && now - comboPairAt <= COMBO_WINDOW) {
+      comboPairId = null;
+      comboPairAt = 0;
+      return;
+    }
+
+    state.comboCount =
+      state.lastClearTime && now - state.lastClearTime <= COMBO_WINDOW
+        ? Math.min(COMBO_MAX, state.comboCount + 1)
+        : 1;
+    state.lastClearTime = now;
+
+    playSound('clear', state.comboCount, 0);
+
+    if (pairId !== null) {
+      // парная змейка: вторая нота на шаг выше с лёгкой задержкой —
+      // получается восходящий двойной аккорд
+      playSound('clear', Math.min(COMBO_MAX, state.comboCount + 1), COMBO_PAIR_GAP);
+      comboPairId = pairId;
+      comboPairAt = now;
+    } else {
+      comboPairId = null;
+      comboPairAt = 0;
     }
   }
 
@@ -2682,6 +2763,7 @@ export function createGame(options) {
 
   function loseHeart() {
     if (state.phase !== 'play') return;
+    resetCombo();   // ошибка игрока обрывает серию
     state.hearts = Math.max(0, state.hearts - 1);
     emitHearts();
     if (state.hearts === 0) loseLevel();
@@ -2817,6 +2899,7 @@ export function createGame(options) {
 
     state.hearts = MAX_HEARTS;
     state.phase = 'play';
+    resetCombo();   // новый уровень или рестарт — серия начинается заново
     state.shake = 0;
     state.adReviveUsed = false;      // новая попытка уровня — реклама снова доступна
     state.adRevivePending = false;
@@ -2931,6 +3014,7 @@ export function createGame(options) {
     worm.frozen = false;        // лёд не мешает сачку: змейка поймана
     worm.thawT = 0;
     playSound('capture');
+    registerClear(worm);        // «Сачок» тоже участвует в комбо
     thawAround(worm);           // соседний лёд раскалывается
     wakeSleepers(worm);         // спящие просыпаются на один ход
     finishBoosterMode();
@@ -3043,6 +3127,7 @@ export function createGame(options) {
           releaseKeyOfLock(worm);   // ушёл замок — ключ больше не нужен
           thawAround(worm);   // змейка уползла — раскалываем лёд у соседок
           wakeSleepers(worm); // ...и будим спящих на один ход
+          registerClear(worm);  // комбо: звук ухода поднимается с каждым шагом серии
         } else {
           alive += 1;
         }
