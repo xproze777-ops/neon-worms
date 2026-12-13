@@ -3,21 +3,37 @@
  * Игровая логика и отрисовка живут в js/game.js.
  */
 
-import { initVK, loadProgress, saveProgress } from './vk.js';
-import { TOTAL_LEVELS } from './levels.js';
+import { initVK, loadProgress, saveProgress, showLeaderBoard, loadDailyDate, saveDailyDate, showRewardedAd } from './vk.js';
+import { TOTAL_LEVELS, dateSeedFor } from './levels.js';
 import { createGame } from './game.js';
+import {
+  SKINS,
+  initSkins,
+  syncSkinsFromCloud,
+  getSkinProgress,
+  setActiveSkin,
+  watchAdForSkin,
+  drawSkinPreview,
+} from './skins.js';
 
 const SOUND_KEY = 'gusw_sound';
 const MAX_HEARTS = 3;
 const DEFAULT_ZOOM = 1;
-const MIN_ZOOM = 1;
-const MAX_ZOOM = 1.8;
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 4.5;
 const BOOSTER_CHARGES = 2;               // стартовые заряды каждого бустера
 const BOOSTER_TYPES = ['hint', 'net', 'flip'];
 const BOOSTER_PROMPTS = {
   net: 'Сачок активен: нажмите на гусеницу, чтобы поймать её',
   flip: 'Разворот активен: нажмите на гусеницу, чтобы развернуть её',
 };
+const BOOSTER_NAMES = { hint: 'Подсказка', net: 'Сачок', flip: 'Разворот' };
+// месяцы для даты в окне «Испытание дня»
+const MONTHS_RU = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+  'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+// неоновые цвета искр фейерверка на экране победы
+const FIREWORK_COLORS = ['#ff4d6d', '#ffd166', '#45e0ff', '#a06bff', '#7cff8a', '#ff8ae2', '#ffffff'];
 
 const state = {
   level: 1,
@@ -28,11 +44,41 @@ const state = {
   vkReady: false,
   boosters: { hint: BOOSTER_CHARGES, net: BOOSTER_CHARGES, flip: BOOSTER_CHARGES },
   boosterMode: null,                     // null | 'net' | 'flip'
+  shopOpen: false,
+  shopPrevPaused: false,                 // была ли пауза до открытия магазина
+  shopBusySkinId: null,                  // скин, для которого сейчас показывается реклама
+  mode: 'normal',                        // 'normal' | 'daily' | 'practice'
+  dailyOpen: false,                      // открыто ли окно «Испытание дня»
+  dailyPrevPaused: false,                // была ли пауза до открытия окна испытания
+  dailySeed: 0,                          // YYYYMMDD сегодняшнего испытания
+  lastDailyDone: 0,                      // дата последней полученной награды (YYYYMMDD)
+  dailyTimerId: 0,                       // интервал обратного отсчёта
+  adContinueBusy: false,                 // реклама «Продолжить за рекламу» уже показывается
 };
 
 const dom = {};
 let game = null;
 let toastTimer = 0;
+let winToastTimer = 0;
+let leaderboardBusy = false;
+let skinsPreviewRaf = 0;
+let skinsPreviewLast = 0;
+let skinsNoteTimer = 0;
+let skinCards = [];
+
+/* Фейерверк на экране победы: рисуем на отдельном canvas поверх затемнения. */
+const fireworks = {
+  canvas: null,
+  ctx: null,
+  w: 0,
+  h: 0,
+  dpr: 1,
+  raf: 0,
+  lastTs: 0,
+  active: false,
+  spawn: 0,
+  particles: [],
+};
 
 /* ---------- Вспомогательные функции ---------- */
 
@@ -78,7 +124,38 @@ function setLevel(level) {
   const n = Math.floor(Number(level));
   state.level = Number.isFinite(n) && n >= 1 ? n : 1;
   if (dom.levelValue) dom.levelValue.textContent = String(state.level);
+  renderLevelBadges();
   renderLevelGrid();
+}
+
+/** Режим интерфейса: 'normal' — обычные уровни, 'daily'/'practice' — испытания. */
+function setLevelMode(mode) {
+  const next = mode === 'daily' || mode === 'practice' ? mode : 'normal';
+  state.mode = next;
+  renderLevelBadges();
+}
+
+/**
+ * Бейдж в верхней панели: «Уровень X» или бейдж испытания
+ * («УРОВЕНЬ ДНЯ» / «ПРОБНЫЙ УРОВЕНЬ»). Босс-бейдж показываем только на обычных.
+ */
+function renderLevelBadges() {
+  const special = state.mode !== 'normal';
+  // «БОСС»-уровни: каждый 10-й (10, 20, … 100 и дальше) — золотой бейдж над номером
+  const boss = !special && state.level % 10 === 0;
+
+  if (dom.levelBadge) {
+    dom.levelBadge.hidden = special;
+    dom.levelBadge.classList.toggle('is-boss', boss);
+  }
+  if (dom.bossBadge) dom.bossBadge.hidden = !boss;
+  if (dom.modeBadge) {
+    dom.modeBadge.hidden = !special;
+    if (special) {
+      dom.modeBadge.textContent = state.mode === 'practice' ? 'ПРОБНЫЙ УРОВЕНЬ' : 'УРОВЕНЬ ДНЯ';
+    }
+    dom.modeBadge.classList.toggle('is-practice', state.mode === 'practice');
+  }
 }
 
 function setHearts(count) {
@@ -115,19 +192,31 @@ function setPaused(paused) {
   }
   if (dom.pauseOverlay) dom.pauseOverlay.hidden = !state.paused;
   if (state.paused && state.boosterMode) setBoosterMode(null);
+  // при открытии паузы показываем кнопку текущего уровня, даже если список прокручен
+  if (state.paused && dom.pauseLevels) {
+    const active = dom.pauseLevels.querySelector('.pause-level-btn.is-active');
+    if (active && typeof active.scrollIntoView === 'function') {
+      active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
   emit('game:pause', { paused: state.paused });
 }
 
-function setZoom(value) {
+/**
+ * Синхронизирует интерфейс масштаба (подпись, ползунок) без отправки события
+ * обратно в игру — используется, когда масштаб меняет само поле (колесо/щипок).
+ */
+function syncZoomUi(value) {
   state.zoom = clampZoom(value);
-  if (dom.canvas) {
-    dom.canvas.dataset.zoom = String(state.zoom);
-    dom.canvas.style.transform = `scale(${state.zoom})`;
-  }
+  if (dom.canvas) dom.canvas.dataset.zoom = String(state.zoom);
   if (dom.zoomLabel) dom.zoomLabel.textContent = formatZoom(state.zoom);
   if (dom.zoomSlider && Number(dom.zoomSlider.value) !== state.zoom) {
     dom.zoomSlider.value = String(state.zoom);
   }
+}
+
+function setZoom(value) {
+  syncZoomUi(value);
   emit('game:zoomchange', { zoom: state.zoom });
 }
 
@@ -263,6 +352,15 @@ function onBoosterUsed(event) {
   if (!detail.ok) {
     if (type === 'hint' && detail.reason !== 'inactive') {
       showBoosterToast('Сейчас никто не может уползти', 1800);
+    } else if (type === 'flip' && detail.reason === 'frozen') {
+      // «Разворот» на скованную льдом змейку не действует — заряд не тратится
+      showBoosterToast('Змейка во льду — сначала расколи лёд', 1800);
+    } else if (type === 'flip' && detail.reason === 'asleep') {
+      // «Разворот» на спящую змейку не действует — заряд не тратится
+      showBoosterToast('Змейка спит — выпусти змеек того же цвета', 1800);
+    } else if (type === 'flip' && detail.reason === 'locked') {
+      // «Разворот» на запертую змейку не действует — заряд не тратится
+      showBoosterToast('Замок закрыт — сначала выпусти змейку с ключом', 1900);
     }
     return;
   }
@@ -271,6 +369,446 @@ function onBoosterUsed(event) {
   state.boosterMode = null;      // режим выбора закрывается после применения
   hideBoosterToast();
   renderBoosters();
+}
+
+/* ---------- Экран победы: фейерверки ---------- */
+
+function sizeFireworks() {
+  const canvas = dom.fireworksCanvas;
+  const host = dom.winOverlay;
+  if (!canvas || !host) return false;
+
+  const rect = host.getBoundingClientRect();
+  const w = Math.max(1, Math.floor(rect.width));
+  const h = Math.max(1, Math.floor(rect.height));
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  if (fireworks.w === w && fireworks.h === h && fireworks.dpr === dpr && fireworks.ctx) return true;
+
+  fireworks.canvas = canvas;
+  fireworks.w = w;
+  fireworks.h = h;
+  fireworks.dpr = dpr;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  fireworks.ctx = canvas.getContext('2d');
+  if (fireworks.ctx) fireworks.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return true;
+}
+
+/** Одна вспышка: центральный блик и разлетающиеся искры разного цвета. */
+function spawnBurst() {
+  const w = fireworks.w;
+  const h = fireworks.h;
+  if (!w || !h) return;
+
+  const x = w * (0.14 + Math.random() * 0.72);
+  const y = h * (0.1 + Math.random() * 0.46);
+  const base = FIREWORK_COLORS[(Math.random() * FIREWORK_COLORS.length) | 0];
+  const accent = FIREWORK_COLORS[(Math.random() * FIREWORK_COLORS.length) | 0];
+  const scale = Math.min(w, h);
+  const count = 26 + Math.floor(Math.random() * 14);
+  const power = scale * (0.32 + Math.random() * 0.3);
+
+  fireworks.particles.push({
+    x,
+    y,
+    px: x,
+    py: y,
+    vx: 0,
+    vy: 0,
+    life: 0,
+    maxLife: 0.28,
+    size: scale * 0.12,
+    color: '#ffffff',
+    flash: true,
+  });
+
+  for (let i = 0; i < count; i += 1) {
+    const angle = (i / count) * Math.PI * 2 + Math.random() * 0.3;
+    const speed = power * (0.55 + Math.random() * 0.6);
+    fireworks.particles.push({
+      x,
+      y,
+      px: x,
+      py: y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 0,
+      maxLife: 0.75 + Math.random() * 0.75,
+      size: 1.4 + Math.random() * 1.9,
+      color: Math.random() < 0.3 ? accent : base,
+      flash: false,
+    });
+  }
+}
+
+function stepFireworks(dt) {
+  const parts = fireworks.particles;
+  fireworks.spawn -= dt;
+  if (fireworks.spawn <= 0 && parts.length < 900) {
+    fireworks.spawn = 0.32 + Math.random() * 0.34;
+    spawnBurst();
+    if (Math.random() < 0.35) spawnBurst();   // иногда двойной залп
+  }
+
+  const gravity = 60;
+  const drag = Math.pow(0.62, dt);
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const p = parts[i];
+    p.px = p.x;
+    p.py = p.y;
+    p.life += dt;
+    if (p.life >= p.maxLife) {
+      parts[i] = parts[parts.length - 1];
+      parts.pop();
+      continue;
+    }
+    if (p.flash) continue;
+    p.vy += gravity * dt;
+    p.vx *= drag;
+    p.vy *= drag;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+}
+
+function drawFireworks() {
+  const ctx = fireworks.ctx;
+  if (!ctx) return;
+  const w = fireworks.w;
+  const h = fireworks.h;
+
+  // след от искр: прошлый кадр стирается частично
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  const parts = fireworks.particles;
+  for (let i = 0; i < parts.length; i += 1) {
+    const p = parts[i];
+    const k = Math.max(0, Math.min(1, 1 - p.life / p.maxLife));
+    if (p.flash) {
+      const r = p.size * (0.6 + k * 0.9);
+      const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${0.9 * k})`);
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
+    }
+    ctx.globalAlpha = k;
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = p.size * (0.5 + k * 0.6);
+    ctx.beginPath();
+    ctx.moveTo(p.px, p.py);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+function fireworksFrame(ts) {
+  if (!fireworks.active) return;
+  const dt = fireworks.lastTs ? Math.min(0.05, (ts - fireworks.lastTs) / 1000) : 0.016;
+  fireworks.lastTs = ts;
+  stepFireworks(dt);
+  drawFireworks();
+  fireworks.raf = window.requestAnimationFrame(fireworksFrame);
+}
+
+function startFireworks() {
+  if (!dom.fireworksCanvas || !dom.winOverlay) return;
+  if (fireworks.active) {
+    fireworks.spawn = 0;
+    return;
+  }
+  if (!sizeFireworks()) return;
+
+  fireworks.active = true;
+  fireworks.lastTs = 0;
+  fireworks.spawn = 0;
+  fireworks.particles.length = 0;
+  // приветственный залп сразу
+  spawnBurst();
+  spawnBurst();
+  spawnBurst();
+  fireworks.raf = window.requestAnimationFrame(fireworksFrame);
+}
+
+function stopFireworks() {
+  fireworks.active = false;
+  if (fireworks.raf) window.cancelAnimationFrame(fireworks.raf);
+  fireworks.raf = 0;
+  fireworks.particles.length = 0;
+  if (fireworks.ctx) {
+    fireworks.ctx.globalCompositeOperation = 'source-over';
+    fireworks.ctx.clearRect(0, 0, fireworks.w, fireworks.h);
+  }
+}
+
+/* ---------- Экран победы: показ, скрытие и уведомление ---------- */
+
+function hideWinToast() {
+  if (winToastTimer) {
+    clearTimeout(winToastTimer);
+    winToastTimer = 0;
+  }
+  if (!dom.winToast) return;
+  dom.winToast.classList.remove('is-open');
+  dom.winToast.textContent = '';
+  dom.winToast.hidden = true;
+}
+
+function showWinToast(text, ms) {
+  const toast = dom.winToast;
+  if (!toast || !text) return;
+  toast.textContent = text;
+  toast.hidden = false;
+  void toast.offsetWidth;   // перезапуск CSS-перехода
+  toast.classList.add('is-open');
+
+  if (winToastTimer) clearTimeout(winToastTimer);
+  winToastTimer = window.setTimeout(() => {
+    winToastTimer = 0;
+    hideWinToast();
+  }, ms || 3200);
+}
+
+function showWinScreen(detail) {
+  const overlay = dom.winOverlay;
+  if (!overlay) return;
+
+  hideWinToast();
+  if (dom.winBossLabel) dom.winBossLabel.hidden = !(detail && detail.boss);
+  // 100-й уровень: кампания пройдена, дальше начинается бесконечный режим
+  if (detail && detail.finished) {
+    showWinToast('Кампания пройдена! Дальше — бесконечные уровни.', 4200);
+  }
+
+  overlay.hidden = false;
+  void overlay.offsetWidth;   // плавное появление
+  overlay.classList.add('is-open');
+
+  startFireworks();
+}
+
+function hideWinScreen() {
+  const overlay = dom.winOverlay;
+  if (!overlay) return;
+  overlay.classList.remove('is-open');
+  overlay.hidden = true;
+  hideWinToast();
+  stopFireworks();
+}
+
+/**
+ * «Продолжить за рекламу» на окне поражения: показывает Rewarded-рекламу
+ * (js/vk.js → showRewardedAd, вне ВК — безопасный тестовый просмотр) и
+ * сообщает игре результат. При успехе js/game.js восстановит все 3 сердца
+ * и продолжит уровень с того же места.
+ */
+async function handleAdContinue() {
+  if (state.adContinueBusy) return;
+  state.adContinueBusy = true;
+  let result = null;
+  try {
+    result = await showRewardedAd();
+  } catch (error) {
+    console.warn('[main] не удалось показать рекламу за продолжение:', error);
+    result = null;
+  } finally {
+    state.adContinueBusy = false;
+  }
+  // VK сворачивает приложение на время рекламы и ставит игру на паузу —
+  // после возврата снимаем паузу, иначе поле останется неподвижным
+  if (state.paused) setPaused(false);
+  const ok = !!(result && result.ok);
+  // реклама не досмотрена/недоступна — окно поражения остаётся, можно повторить
+  if (!ok) showBoosterToast('Реклама сейчас недоступна — попробуйте ещё раз', 2800);
+  emit('game:adcontinue-result', { ok });
+}
+
+/** «Таблица лидеров»: в ВК открываем её с уровнем-счётом, вне ВК — подсказка. */
+async function handleLeaderboardClick() {
+  if (leaderboardBusy) return;
+  const level = state.level;
+
+  if (!state.vkReady) {
+    showWinToast(`Таблица лидеров доступна внутри ВКонтакте (Ваш рекорд: Уровень ${level})`, 3600);
+    return;
+  }
+
+  leaderboardBusy = true;
+  const ok = await showLeaderBoard(level);
+  leaderboardBusy = false;
+
+  // метод недоступен (старый клиент и т.п.) — тоже показываем подсказку
+  if (!ok) {
+    showWinToast(`Таблица лидеров доступна внутри ВКонтакте (Ваш рекорд: Уровень ${level})`, 3600);
+  }
+}
+
+/* ---------- «Уровень дня»: окно испытания, награда и таймер ---------- */
+
+/** Сегодняшний seed вида YYYYMMDD (например, 20261213). */
+function todaySeed() {
+  return dateSeedFor(new Date());
+}
+
+/** «13 декабря 2026» из seed YYYYMMDD. */
+function formatDailyDate(seed) {
+  const s = String(seed).padStart(8, '0');
+  const year = Number(s.slice(0, 4));
+  const month = Number(s.slice(4, 6));
+  const day = Number(s.slice(6, 8));
+  if (!year || !month || !day) return '';
+  return `${day} ${MONTHS_RU[month - 1] || ''} ${year}`.trim();
+}
+
+/** Сколько осталось до полуночи — «ЧЧ:ММ:СС». */
+function dailyCountdown() {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+  const total = Math.max(0, Math.floor((next.getTime() - now.getTime()) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return [h, m, s].map((value) => String(value).padStart(2, '0')).join(':');
+}
+
+/** Перерисовывает окно «Испытание дня»: дата, статус награды, таймер. */
+function refreshDailyPanel() {
+  state.dailySeed = todaySeed();
+  const done = Number(state.lastDailyDone) === state.dailySeed;
+
+  if (dom.dailyDate) dom.dailyDate.textContent = formatDailyDate(state.dailySeed);
+  if (dom.dailyStatus) dom.dailyStatus.classList.toggle('is-done', done);
+  if (dom.dailyStatusText) {
+    dom.dailyStatusText.textContent = done
+      ? 'Пройдено сегодня — награда получена'
+      : 'Не пройдено — забери награду!';
+  }
+  if (dom.dailyTimer) dom.dailyTimer.textContent = dailyCountdown();
+  if (dom.btnDailyExit) dom.btnDailyExit.hidden = state.mode === 'normal';
+  if (dom.btnDaily) dom.btnDaily.classList.toggle('is-ready', !done);
+}
+
+function stopDailyTimer() {
+  if (state.dailyTimerId) {
+    window.clearInterval(state.dailyTimerId);
+    state.dailyTimerId = 0;
+  }
+}
+
+function startDailyTimer() {
+  stopDailyTimer();
+  state.dailyTimerId = window.setInterval(refreshDailyPanel, 1000);
+}
+
+/** Открывает окно «Испытание дня» (игра встаёт на паузу). */
+function openDailyPanel() {
+  if (!dom.dailyOverlay || state.dailyOpen) return;
+  state.dailyOpen = true;
+  state.dailyPrevPaused = state.paused;
+  setPaused(true);
+  // карточку «Пауза» не показываем — её заменяет окно испытания
+  if (dom.pauseOverlay) dom.pauseOverlay.hidden = true;
+  refreshDailyPanel();
+
+  dom.dailyOverlay.hidden = false;
+  void dom.dailyOverlay.offsetWidth;   // плавное появление
+  dom.dailyOverlay.classList.add('is-open');
+  if (dom.btnDaily) dom.btnDaily.setAttribute('aria-expanded', 'true');
+  startDailyTimer();
+}
+
+/** Закрывает окно испытания и снимает паузу, если её не было до открытия. */
+function closeDailyPanel() {
+  if (!dom.dailyOverlay || !state.dailyOpen) return;
+  state.dailyOpen = false;
+  dom.dailyOverlay.classList.remove('is-open');
+  dom.dailyOverlay.hidden = true;
+  if (dom.btnDaily) dom.btnDaily.setAttribute('aria-expanded', 'false');
+  stopDailyTimer();
+  if (!state.dailyPrevPaused) {
+    setPaused(false);
+  } else if (dom.pauseOverlay) {
+    dom.pauseOverlay.hidden = false;   // пауза была до открытия окна — возвращаем
+  }
+  state.dailyPrevPaused = false;
+}
+
+/** Запуск «Уровня дня» на сегодняшнюю дату. */
+function startDailyGame() {
+  closeDailyPanel();
+  hideWinScreen();
+  if (state.boosterMode) setBoosterMode(null);
+  setHearts(MAX_HEARTS);
+  setPaused(false);
+  state.dailySeed = todaySeed();
+  setLevelMode('daily');
+
+  if (game) game.startDaily(state.dailySeed);
+  else emit('game:restart', { level: state.level });
+}
+
+/** Запуск «Пробного сложного уровня» — новый клубок каждый раз. */
+function startPracticeGame() {
+  closeDailyPanel();
+  hideWinScreen();
+  if (state.boosterMode) setBoosterMode(null);
+  setHearts(MAX_HEARTS);
+  setPaused(false);
+  setLevelMode('practice');
+
+  if (game) game.startPractice();
+  else emit('game:restart', { level: state.level });
+}
+
+/** «Вернуться к обычным уровням» из испытания. */
+function backToNormalLevels() {
+  closeDailyPanel();
+  hideWinScreen();
+  if (state.boosterMode) setBoosterMode(null);
+  setHearts(MAX_HEARTS);
+  setPaused(false);
+  setLevelMode('normal');
+
+  if (game) game.setLevel(state.level);
+  else emit('game:restart', { level: state.level });
+}
+
+/**
+ * Награда за «Уровень дня»: +1 заряд случайного бустера.
+ * Повторно за тот же день не выдаётся (lastDailyDone = YYYYMMDD).
+ */
+function claimDailyReward() {
+  const seed = todaySeed();
+  state.dailySeed = seed;
+
+  if (Number(state.lastDailyDone) === seed) {
+    return { ok: false, text: 'Награда за сегодня уже получена. Новое испытание — завтра!' };
+  }
+
+  const type = BOOSTER_TYPES[Math.floor(Math.random() * BOOSTER_TYPES.length)];
+  state.boosters[type] = (state.boosters[type] || 0) + 1;
+  renderBoosters();
+
+  state.lastDailyDone = seed;
+  // сохраняем дату в localStorage + VK Storage (без ожидания, чтобы не тормозить победу)
+  saveDailyDate(seed).catch((error) => {
+    console.warn('[main] не удалось сохранить дату «Уровня дня»:', error);
+  });
+
+  if (dom.btnDaily) dom.btnDaily.classList.remove('is-ready');
+  if (state.dailyOpen) refreshDailyPanel();
+  return { ok: true, type, text: `Награда дня: +1 заряд «${BOOSTER_NAMES[type] || type}»!` };
 }
 
 /* ---------- Обработчики ---------- */
@@ -284,8 +822,8 @@ function readSoundPreference() {
 }
 
 /**
- * Сетка быстрого выбора уровня в окне паузы (тест):
- * кнопки 1–TOTAL_LEVELS, 5 штук в ряд.
+ * Сетка быстрого выбора уровня в окне паузы:
+ * кнопки 1–TOTAL_LEVELS (100 уровней кампании), компактно, с прокруткой.
  */
 function buildLevelGrid() {
   if (!dom.pauseLevels || dom.levelButtons.length > 0) return;
@@ -297,7 +835,13 @@ function buildLevelGrid() {
     button.className = 'pause-level-btn';
     button.dataset.level = String(i);
     button.textContent = String(i);
-    button.setAttribute('aria-label', `Перейти на уровень ${i}`);
+    if (i % 10 === 0) {
+      // босс-уровни выделены золотой рамкой и иконкой короны (см. style.css)
+      button.classList.add('is-boss');
+      button.setAttribute('aria-label', `Босс-уровень ${i}`);
+    } else {
+      button.setAttribute('aria-label', `Перейти на уровень ${i}`);
+    }
     fragment.appendChild(button);
     dom.levelButtons.push(button);
   }
@@ -318,7 +862,7 @@ function renderLevelGrid() {
 }
 
 /**
- * Быстрый переход на выбранный уровень (тест):
+ * Быстрый переход на выбранный уровень кампании:
  * грузим уровень, сохраняем его, закрываем паузу и возвращаем 3 сердца.
  */
 function selectLevel(level) {
@@ -329,6 +873,7 @@ function selectLevel(level) {
   hideBoosterToast();
 
   setPaused(false);                       // закрываем окно паузы
+  setLevelMode('normal');                 // уходим из «Уровня дня»/пробного режима
   setLevel(n);                            // бейдж «Уровень» + активная кнопка
   setHearts(MAX_HEARTS);                  // возвращаем 3 сердца
 
@@ -343,10 +888,287 @@ function selectLevel(level) {
   saveProgress(n);
 }
 
+/* ---------- Магазин скинов ---------- */
+
+function hideSkinsNote() {
+  if (skinsNoteTimer) {
+    clearTimeout(skinsNoteTimer);
+    skinsNoteTimer = 0;
+  }
+  if (!dom.skinsNote) return;
+  dom.skinsNote.hidden = true;
+  dom.skinsNote.textContent = '';
+  dom.skinsNote.classList.remove('is-open');
+}
+
+function showSkinsNote(text, ms) {
+  if (!dom.skinsNote || !text) return;
+  dom.skinsNote.textContent = text;
+  dom.skinsNote.hidden = false;
+  void dom.skinsNote.offsetWidth;         // перезапуск анимации появления
+  dom.skinsNote.classList.add('is-open');
+  if (skinsNoteTimer) clearTimeout(skinsNoteTimer);
+  skinsNoteTimer = window.setTimeout(() => {
+    skinsNoteTimer = 0;
+    hideSkinsNote();
+  }, ms || 2400);
+}
+
+/** Текст на кнопке карточки скина. */
+function skinButtonLabel(progress, busy) {
+  if (busy) return 'Показ рекламы…';
+  if (progress.active) return 'Выбрано';
+  if (progress.unlocked) return 'Выбрать';
+  return `Открыть (${progress.watched}/${progress.adsRequired} 🎬)`;
+}
+
+function videoIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'skin-btn__icon');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', '#icon-video');
+  svg.appendChild(use);
+  return svg;
+}
+
+/** Перерисовывает карточки магазина по текущему прогрессу скинов. */
+function renderSkinShop() {
+  const grid = dom.skinsGrid;
+  if (!grid) return;
+
+  const scrollTop = grid.scrollTop;
+  grid.textContent = '';
+  skinCards = [];
+
+  SKINS.forEach((skin) => {
+    const progress = getSkinProgress(skin.id);
+    if (!progress) return;
+    const busy = state.shopBusySkinId === skin.id;
+
+    const card = document.createElement('div');
+    card.className = 'skin-card';
+    card.dataset.skin = skin.id;
+    if (progress.active) card.classList.add('is-active');
+    if (!progress.unlocked) card.classList.add('is-locked');
+    if (busy) card.classList.add('is-busy');
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'skin-preview';
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', `Змейка в скине «${skin.name}»`);
+    card.appendChild(canvas);
+
+    const info = document.createElement('div');
+    info.className = 'skin-info';
+
+    const name = document.createElement('span');
+    name.className = 'skin-name';
+    name.textContent = skin.name;
+    info.appendChild(name);
+
+    const desc = document.createElement('span');
+    desc.className = 'skin-desc';
+    desc.textContent = skin.tagline || '';
+    info.appendChild(desc);
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'skin-btn';
+    button.dataset.skinAction = skin.id;
+    button.disabled = busy;
+
+    if (progress.active) {
+      button.classList.add('skin-btn--chosen');
+      button.setAttribute('aria-pressed', 'true');
+    } else if (progress.unlocked) {
+      button.classList.add('skin-btn--select');
+    } else {
+      button.classList.add('skin-btn--ad');
+      button.appendChild(videoIcon());
+    }
+
+    const label = document.createElement('span');
+    label.textContent = skinButtonLabel(progress, busy);
+    button.appendChild(label);
+    info.appendChild(button);
+
+    card.appendChild(info);
+    grid.appendChild(card);
+    skinCards.push({ canvas, skinId: skin.id });
+  });
+
+  grid.scrollTop = scrollTop;
+}
+
+/* ---------- Анимация превью и открытие/закрытие магазина ---------- */
+
+function skinsPreviewLoop(timestamp) {
+  skinsPreviewRaf = 0;
+  if (!state.shopOpen || !dom.skinsOverlay || dom.skinsOverlay.hidden) return;
+
+  // 30 кадров/с хватает для живых превью и бережёт батарею смартфона
+  if (timestamp - skinsPreviewLast < 32) {
+    skinsPreviewRaf = window.requestAnimationFrame(skinsPreviewLoop);
+    return;
+  }
+  skinsPreviewLast = timestamp;
+
+  const timeSec = timestamp / 1000;
+  skinCards.forEach((entry) => {
+    drawSkinPreview(entry.canvas, entry.skinId, timeSec);
+  });
+
+  skinsPreviewRaf = window.requestAnimationFrame(skinsPreviewLoop);
+}
+
+function startSkinPreviews() {
+  stopSkinPreviews();
+  skinsPreviewLast = 0;
+  skinsPreviewRaf = window.requestAnimationFrame(skinsPreviewLoop);
+}
+
+function stopSkinPreviews() {
+  if (skinsPreviewRaf) window.cancelAnimationFrame(skinsPreviewRaf);
+  skinsPreviewRaf = 0;
+}
+
+function openSkinShop() {
+  if (state.shopOpen || !dom.skinsOverlay) return;
+
+  state.shopOpen = true;
+  state.shopPrevPaused = state.paused;
+  if (!state.paused) setPaused(true);
+  hideSkinsNote();
+
+  dom.skinsOverlay.hidden = false;
+  void dom.skinsOverlay.offsetWidth;      // чтобы сработал transition прозрачности
+  dom.skinsOverlay.classList.add('is-open');
+  if (dom.btnSkins) dom.btnSkins.setAttribute('aria-expanded', 'true');
+
+  renderSkinShop();
+  startSkinPreviews();
+}
+
+function closeSkinShop() {
+  if (!state.shopOpen || !dom.skinsOverlay) return;
+
+  state.shopOpen = false;
+  stopSkinPreviews();
+  hideSkinsNote();
+
+  dom.skinsOverlay.classList.remove('is-open');
+  if (dom.btnSkins) {
+    dom.btnSkins.setAttribute('aria-expanded', 'false');
+    if (typeof dom.btnSkins.focus === 'function') dom.btnSkins.focus();
+  }
+
+  window.setTimeout(() => {
+    if (!state.shopOpen && dom.skinsOverlay) dom.skinsOverlay.hidden = true;
+  }, 220);
+
+  if (!state.shopPrevPaused) setPaused(false);
+  state.shopPrevPaused = false;
+}
+
+/** Клик по кнопке карточки: выбрать скин или посмотреть рекламу. */
+async function handleSkinAction(skinId) {
+  if (state.shopBusySkinId) return;
+
+  const progress = getSkinProgress(skinId);
+  if (!progress || progress.active) return;
+
+  // скин уже открыт — просто выбираем
+  if (progress.unlocked) {
+    setActiveSkin(skinId);
+    showSkinsNote(`Скин «${progress.name}» выбран`);
+    return;
+  }
+
+  state.shopBusySkinId = skinId;
+  renderSkinShop();
+
+  let result = null;
+  try {
+    result = await watchAdForSkin(skinId);
+  } catch (error) {
+    console.warn('[skins] ошибка показа рекламы:', error);
+    result = null;
+  } finally {
+    state.shopBusySkinId = null;
+  }
+
+  renderSkinShop();
+
+  if (result && result.ok && result.unlocked) {
+    showSkinsNote(`Скин «${progress.name}» открыт и выбран!`, 2800);
+  } else if (result && result.ok) {
+    showSkinsNote(`Просмотр засчитан: ${result.watched}/${result.required} 🎬`, 2400);
+  } else {
+    showSkinsNote('Реклама не была просмотрена. Попробуйте ещё раз', 2800);
+  }
+}
+
 function bindEvents() {
   if (dom.btnSound) {
     dom.btnSound.addEventListener('click', () => setMuted(!state.muted));
   }
+
+  // магазин скинов: открыть/закрыть, выбор скина, показ рекламы
+  if (dom.btnSkins) {
+    dom.btnSkins.addEventListener('click', () => {
+      if (state.shopOpen) closeSkinShop();
+      else openSkinShop();
+    });
+  }
+  if (dom.btnSkinsClose) {
+    dom.btnSkinsClose.addEventListener('click', closeSkinShop);
+  }
+  if (dom.skinsOverlay) {
+    dom.skinsOverlay.addEventListener('click', (event) => {
+      if (event.target === dom.skinsOverlay) closeSkinShop();
+    });
+  }
+  if (dom.skinsGrid) {
+    dom.skinsGrid.addEventListener('click', (event) => {
+      const target = event.target;
+      const button = target && typeof target.closest === 'function'
+        ? target.closest('[data-skin-action]')
+        : null;
+      if (!button) return;
+      handleSkinAction(button.dataset.skinAction);
+    });
+  }
+  // «Уровень дня»: окно испытания, запуск уровня дня и пробного уровня
+  if (dom.btnDaily) {
+    dom.btnDaily.addEventListener('click', () => {
+      if (state.dailyOpen) closeDailyPanel();
+      else openDailyPanel();
+    });
+  }
+  if (dom.btnDailyClose) {
+    dom.btnDailyClose.addEventListener('click', closeDailyPanel);
+  }
+  if (dom.dailyOverlay) {
+    dom.dailyOverlay.addEventListener('click', (event) => {
+      if (event.target === dom.dailyOverlay) closeDailyPanel();
+    });
+  }
+  if (dom.btnDailyPlay) dom.btnDailyPlay.addEventListener('click', startDailyGame);
+  if (dom.btnDailyPractice) dom.btnDailyPractice.addEventListener('click', startPracticeGame);
+  if (dom.btnDailyExit) dom.btnDailyExit.addEventListener('click', backToNormalLevels);
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (state.dailyOpen) closeDailyPanel();
+    else if (state.shopOpen) closeSkinShop();
+  });
+  // скин открылся/выбрался — обновляем карточки магазина
+  window.addEventListener('skins:change', () => {
+    if (state.shopOpen) renderSkinShop();
+  });
 
   if (dom.btnPause) {
     dom.btnPause.addEventListener('click', () => setPaused(!state.paused));
@@ -357,7 +1179,19 @@ function bindEvents() {
     dom.btnResume.addEventListener('click', () => setPaused(false));
   }
 
-  // сетка «Выбор уровня (Тест)» в окне паузы
+  // экран победы: «Продолжить» (следующий уровень) и «Таблица лидеров»
+  if (dom.btnWinContinue) {
+    dom.btnWinContinue.addEventListener('click', () => {
+      hideWinScreen();
+      setPaused(false);            // пауза не должна «залипнуть» после победы
+      emit('game:wincontinue');
+    });
+  }
+  if (dom.btnWinLeaderboard) {
+    dom.btnWinLeaderboard.addEventListener('click', handleLeaderboardClick);
+  }
+
+  // сетка «Выбор уровня» в окне паузы
   if (dom.pauseLevels) {
     dom.pauseLevels.addEventListener('click', (event) => {
       const target = event.target;
@@ -386,6 +1220,12 @@ function bindEvents() {
     });
   }
 
+  // поле само поменяло масштаб (авто-зум уровня, колесо мыши, «щипок») —
+  // подтягиваем ползунок и подпись, не отправляя событие обратно
+  window.addEventListener('game:zoomui', (event) => {
+    syncZoomUi(event.detail && event.detail.zoom);
+  });
+
   if (dom.boosters) {
     dom.boosters.forEach((button) => {
       button.addEventListener('click', () => handleBoosterClick(button.dataset.booster));
@@ -398,8 +1238,14 @@ function bindEvents() {
   document.addEventListener('touchstart', unlockAudio, { once: true, passive: true });
 
   // пересчёт размеров холста
-  window.addEventListener('resize', sizeCanvas);
-  window.addEventListener('orientationchange', () => setTimeout(sizeCanvas, 150));
+  window.addEventListener('resize', () => {
+    sizeCanvas();
+    if (fireworks.active) sizeFireworks();   // фейерверк тоже подстраивается под экран
+  });
+  window.addEventListener('orientationchange', () => setTimeout(() => {
+    sizeCanvas();
+    if (fireworks.active) sizeFireworks();
+  }, 150));
   if (typeof ResizeObserver === 'function' && dom.holder) {
     const observer = new ResizeObserver(() => sizeCanvas());
     observer.observe(dom.holder);
@@ -415,14 +1261,45 @@ function bindEvents() {
 
   // внешние изменения интерфейса (например, из game.js)
   window.addEventListener('game:levelchange', (event) => {
-    if (event.detail && event.detail.level !== undefined) setLevel(event.detail.level);
+    hideWinScreen();             // при смене уровня экран победы закрывается
+    const detail = event.detail || {};
+    if (detail.mode === 'daily' || detail.mode === 'practice') {
+      // «Уровень дня»/«Пробный уровень»: номер обычного уровня не меняем
+      setLevelMode(detail.mode);
+    } else {
+      setLevelMode('normal');
+      if (detail.level !== undefined) setLevel(detail.level);
+    }
     if (state.boosterMode) setBoosterMode(null);
   });
   window.addEventListener('game:heartchange', (event) => {
     if (event.detail && event.detail.hearts !== undefined) setHearts(event.detail.hearts);
   });
+  // «Продолжить за рекламу» на окне поражения (кнопку рисует js/game.js)
+  window.addEventListener('game:adcontinue', handleAdContinue);
   // результат применения бустера (заряд списываем только при ok)
   window.addEventListener('game:boosterused', onBoosterUsed);
+
+  // уровень пройден — показываем экран победы с фейерверками
+  window.addEventListener('game:win', (event) => {
+    const detail = event.detail || {};
+    showWinScreen(detail);
+
+    if (detail.mode === 'daily') {
+      // «Уровень дня»: награда +1 заряд случайного бустера (раз в день)
+      const reward = claimDailyReward();
+      showWinToast(reward.text, reward.ok ? 4200 : 3600);
+    } else if (detail.mode === 'practice') {
+      showWinToast('Пробный уровень пройден! «Продолжить» — новый клубок', 3800);
+    }
+  });
+
+  // «Ключ и Замок»: первый тап по запертой змейке — подсказка, что нужен ключ
+  window.addEventListener('game:locked', () => {
+    if (state.paused) return;
+    if (state.boosterMode === 'flip') return;   // у режима «Разворот» свой текст
+    showBoosterToast('Замок закрыт: сначала выпусти змейку с ключом', 2200);
+  });
 
   // запрет системного масштабирования жестами
   document.addEventListener('gesturestart', (event) => event.preventDefault());
@@ -434,6 +1311,20 @@ function cacheDom() {
   dom.canvas = document.getElementById('game-canvas');
   dom.holder = document.getElementById('canvas-holder');
   dom.levelValue = document.getElementById('level-value');
+  dom.levelBadge = document.querySelector('.level-badge');
+  dom.bossBadge = document.getElementById('boss-badge');
+  dom.modeBadge = document.getElementById('mode-badge');
+  // «Уровень дня»
+  dom.btnDaily = document.getElementById('btn-daily');
+  dom.dailyOverlay = document.getElementById('daily-overlay');
+  dom.btnDailyClose = document.getElementById('btn-daily-close');
+  dom.dailyDate = document.getElementById('daily-date');
+  dom.dailyStatus = document.getElementById('daily-status');
+  dom.dailyStatusText = document.getElementById('daily-status-text');
+  dom.dailyTimer = document.getElementById('daily-timer');
+  dom.btnDailyPlay = document.getElementById('btn-daily-play');
+  dom.btnDailyPractice = document.getElementById('btn-daily-practice');
+  dom.btnDailyExit = document.getElementById('btn-daily-exit');
   dom.hearts = document.getElementById('hearts');
   dom.btnSound = document.getElementById('btn-sound');
   dom.btnRestart = document.getElementById('btn-restart');
@@ -446,6 +1337,19 @@ function cacheDom() {
   dom.levelButtons = [];
   dom.bottomPanel = document.getElementById('bottom-panel');
   dom.boosters = Array.from(document.querySelectorAll('.booster'));
+  // экран победы
+  dom.winOverlay = document.getElementById('win-overlay');
+  dom.winBossLabel = document.getElementById('win-boss-label');
+  dom.winToast = document.getElementById('win-toast');
+  dom.fireworksCanvas = document.getElementById('fireworks-canvas');
+  dom.btnWinContinue = document.getElementById('btn-win-continue');
+  dom.btnWinLeaderboard = document.getElementById('btn-win-leaderboard');
+  // магазин скинов
+  dom.btnSkins = document.getElementById('btn-skins');
+  dom.skinsOverlay = document.getElementById('skins-overlay');
+  dom.btnSkinsClose = document.getElementById('btn-skins-close');
+  dom.skinsNote = document.getElementById('skins-note');
+  dom.skinsGrid = document.getElementById('skins-grid');
 }
 
 async function boot() {
@@ -462,6 +1366,9 @@ async function boot() {
 
   bindEvents();
   sizeCanvas();
+
+  // прогресс скинов загружаем до создания поля — выбранный скин сразу применится
+  await initSkins();
 
   const level = await loadProgress();
   setLevel(level);
@@ -480,6 +1387,18 @@ async function boot() {
   if (state.boosterMode) emit('game:boostermode', { mode: state.boosterMode });
 
   state.vkReady = await initVK();
+  // «Уровень дня»: дата последней награды — чтобы не выдать её дважды за день
+  try {
+    state.lastDailyDone = await loadDailyDate();
+  } catch (error) {
+    console.warn('[main] не удалось загрузить дату «Уровня дня»:', error);
+    state.lastDailyDone = 0;
+  }
+  if (dom.btnDaily) {
+    dom.btnDaily.classList.toggle('is-ready', Number(state.lastDailyDone) !== todaySeed());
+  }
+  // прогресс скинов: объединяем локальное сохранение с VK Storage
+  syncSkinsFromCloud();
   emit('game:ready', { vkReady: state.vkReady, level: state.level });
 }
 

@@ -16,9 +16,13 @@
 
   <!-- ВЕРХНЯЯ ПАНЕЛЬ -->
   <header id="top-panel" class="panel">
-    <div class="level-badge">
-      <span class="level-badge__cap">Уровень</span>
-      <span id="level-value" class="level-badge__num">1</span>
+    <div class="level-wrap">
+      <span id="boss-badge" class="boss-badge" hidden>БОСС</span>
+      <span id="mode-badge" class="mode-badge" hidden>УРОВЕНЬ ДНЯ</span>
+      <div class="level-badge">
+        <span class="level-badge__cap">Уровень</span>
+        <span id="level-value" class="level-badge__num">1</span>
+      </div>
     </div>
 
     <div id="hearts" class="hearts" role="status" aria-label="Жизни: 3 из 3">
@@ -28,6 +32,12 @@
     </div>
 
     <div class="top-actions">
+      <button id="btn-daily" type="button" class="icon-btn" aria-label="Испытание дня" aria-haspopup="dialog" aria-expanded="false">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-trophy"/></svg>
+      </button>
+      <button id="btn-skins" type="button" class="icon-btn" aria-label="Магазин скинов" aria-haspopup="dialog" aria-expanded="false">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-palette"/></svg>
+      </button>
       <button id="btn-sound" type="button" class="icon-btn" aria-label="Звук включён" aria-pressed="true">
         <svg class="icon icon--on" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sound-on"/></svg>
         <svg class="icon icon--off" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sound-off"/></svg>
@@ -64,9 +74,9 @@
           <span class="pause-card__text">Нажми ▶, чтобы продолжить</span>
           <button id="btn-resume" type="button" class="pause-btn pause-btn--main">Продолжить</button>
 
-          <!-- быстрый выбор любого уровня (тест): кнопки 1–20 создаёт js/main.js -->
+          <!-- быстрый выбор любого уровня кампании: кнопки 1–100 создаёт js/main.js -->
           <div class="pause-levels">
-            <span class="pause-levels__cap">Выбор уровня (Тест)</span>
+            <span class="pause-levels__cap">Выбор уровня</span>
             <div id="pause-levels" class="pause-levels__grid" role="group" aria-label="Выбор уровня"></div>
           </div>
         </div>
@@ -76,8 +86,8 @@
     <aside id="zoom-control" aria-label="Масштаб поля">
       <output id="zoom-label" class="zoom-label" for="zoom-slider">1.0x</output>
       <input id="zoom-slider" class="zoom-slider" type="range"
-             min="1" max="1.8" step="0.05" value="1"
-             aria-label="Масштаб от 1.0x до 1.8x">
+             min="0.5" max="4.5" step="0.05" value="1"
+             aria-label="Масштаб от 0.5x до 4.5x">
     </aside>
   </main>
 
@@ -96,6 +106,142 @@
       <span class="booster__name">Разворот</span>
     </button>
   </footer>
+
+  <!-- ЭКРАН ПОБЕДЫ: лёгкое затемнение + фейерверки + эмблема + кнопки -->
+  <div id="win-overlay" class="win-overlay" role="dialog" aria-modal="true" aria-label="Уровень пройден" hidden>
+    <canvas id="fireworks-canvas" class="fireworks-canvas" aria-hidden="true"></canvas>
+
+    <div class="win-content">
+      <div class="win-emblem">
+        <svg class="win-emblem__svg" viewBox="0 0 300 200" aria-hidden="true">
+          <defs>
+            <linearGradient id="win-gold" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#fff7cc"/>
+              <stop offset="0.35" stop-color="#ffd84d"/>
+              <stop offset="0.7" stop-color="#f2a900"/>
+              <stop offset="1" stop-color="#b87400"/>
+            </linearGradient>
+            <linearGradient id="win-gold-deep" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#f2b100"/>
+              <stop offset="1" stop-color="#8c5a00"/>
+            </linearGradient>
+            <linearGradient id="win-ruby" x1="0.2" y1="0" x2="0.8" y2="1">
+              <stop offset="0" stop-color="#ff7b93"/>
+              <stop offset="0.45" stop-color="#ff2d55"/>
+              <stop offset="1" stop-color="#8c0a22"/>
+            </linearGradient>
+            <linearGradient id="win-ribbon" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#ff5b6b"/>
+              <stop offset="0.45" stop-color="#e8142f"/>
+              <stop offset="1" stop-color="#9c0a1f"/>
+            </linearGradient>
+            <linearGradient id="win-wing" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+              <stop offset="0.6" stop-color="#eaf3ff" stop-opacity="0.85"/>
+              <stop offset="1" stop-color="#ffffff" stop-opacity="0.5"/>
+            </linearGradient>
+            <g id="win-wing-shape">
+              <path d="M104 88C92 84 78 74 66 60 56 48 50 38 46 26c12 6 24 12 34 20 12 10 22 22 28 34z" fill="url(#win-wing)"/>
+              <path d="M100 97C86 95 72 89 60 79 50 70 43 61 39 51c11 6 22 11 31 18 12 9 23 18 30 26z" fill="url(#win-wing)"/>
+              <path d="M98 105C86 105 74 102 64 96 55 91 48 85 43 78c10 3 20 6 28 10 11 5 21 11 28 17z" fill="url(#win-wing)"/>
+              <circle cx="46" cy="26" r="3.2" fill="#ffffff" fill-opacity=".9"/>
+              <circle cx="39" cy="51" r="2.6" fill="#ffffff" fill-opacity=".8"/>
+              <circle cx="43" cy="78" r="2.2" fill="#ffffff" fill-opacity=".7"/>
+            </g>
+          </defs>
+
+          <!-- белые стилизованные крылья -->
+          <use href="#win-wing-shape"/>
+          <use href="#win-wing-shape" transform="translate(300 0) scale(-1 1)"/>
+
+          <!-- золотая корона с рубином -->
+          <g class="win-emblem__crown">
+            <path d="M99 96 92 50l27 19 31-36 31 36 27-19-7 46z" fill="url(#win-gold-deep)"/>
+            <path d="M100 92 94 56l24 17 32-33 32 33 24-17-6 36z" fill="url(#win-gold)"/>
+            <circle cx="92" cy="49" r="6" fill="url(#win-gold)"/>
+            <circle cx="208" cy="49" r="6" fill="url(#win-gold)"/>
+            <circle cx="150" cy="35" r="7" fill="url(#win-gold)"/>
+            <rect x="94" y="86" width="112" height="20" rx="10" fill="url(#win-gold-deep)"/>
+            <rect x="96" y="88" width="108" height="15" rx="7.5" fill="url(#win-gold)"/>
+            <circle cx="150" cy="99" r="9.5" fill="url(#win-ruby)"/>
+            <circle cx="147" cy="96" r="3.2" fill="#ffffff" fill-opacity=".8"/>
+          </g>
+
+          <!-- красная объёмная лента с надписью -->
+          <g class="win-emblem__ribbon">
+            <path d="M74 128 38 150l18 8-18 18 46-8z" fill="#8c0a1f"/>
+            <path d="M226 128 262 150l-18 8 18 18-46-8z" fill="#8c0a1f"/>
+            <path d="M56 112h188l-12 28 12 28H56l12-28z" fill="url(#win-ribbon)"/>
+            <path d="M68 140h164" stroke="#ff8a97" stroke-opacity=".5" stroke-width="2"/>
+            <text class="win-emblem__text" x="150" y="151" text-anchor="middle">Победа!</text>
+          </g>
+        </svg>
+
+        <span id="win-boss-label" class="win-emblem__boss" hidden>Босс повержен!</span>
+      </div>
+
+      <div class="win-actions">
+        <div id="win-toast" class="win-toast" role="status" aria-live="polite" hidden></div>
+        <button id="btn-win-continue" type="button" class="win-btn win-btn--gold">Продолжить</button>
+        <button id="btn-win-leaderboard" type="button" class="win-btn win-btn--blue">Таблица лидеров</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МАГАЗИН СКИНОВ -->
+  <div id="skins-overlay" class="skins-overlay" role="dialog" aria-modal="true" aria-label="Магазин скинов" hidden>
+    <div class="skins-card">
+      <header class="skins-head">
+        <div class="skins-head__titles">
+          <span class="skins-head__title">Магазин скинов</span>
+          <span class="skins-head__sub">Смотри рекламу — открывай новые змейки</span>
+        </div>
+        <button id="btn-skins-close" type="button" class="skins-close" aria-label="Закрыть магазин">×</button>
+      </header>
+
+      <div id="skins-note" class="skins-note" role="status" aria-live="polite" hidden></div>
+
+      <div id="skins-grid" class="skins-grid"></div>
+    </div>
+  </div>
+
+  <!-- ИСПЫТАНИЕ ДНЯ -->
+  <div id="daily-overlay" class="daily-overlay" role="dialog" aria-modal="true" aria-label="Испытание дня" hidden>
+    <div class="daily-card">
+      <header class="daily-head">
+        <div class="daily-head__titles">
+          <span class="daily-head__title">Испытание дня</span>
+          <span class="daily-head__sub">Поле 19×19 и очень много гусениц</span>
+        </div>
+        <button id="btn-daily-close" type="button" class="daily-close" aria-label="Закрыть испытание">×</button>
+      </header>
+
+      <div class="daily-date-row">
+        <span class="daily-date-cap">Сегодня</span>
+        <span id="daily-date" class="daily-date">—</span>
+      </div>
+
+      <div id="daily-status" class="daily-status" role="status" aria-live="polite">
+        <span class="daily-status__icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><use href="#icon-trophy"/></svg>
+        </span>
+        <span id="daily-status-text" class="daily-status__text">Не пройдено — забери награду!</span>
+      </div>
+
+      <div class="daily-timer-row">
+        <span class="daily-timer-cap">Новое испытание через</span>
+        <span id="daily-timer" class="daily-timer">00:00:00</span>
+      </div>
+
+      <p class="daily-hint">Награда за прохождение — <b>+1 заряд случайного бустера</b>. Один раз в день.</p>
+
+      <div class="daily-actions">
+        <button id="btn-daily-play" type="button" class="daily-btn daily-btn--gold">Играть уровень дня</button>
+        <button id="btn-daily-practice" type="button" class="daily-btn daily-btn--blue">Пробный сложный уровень</button>
+        <button id="btn-daily-exit" type="button" class="daily-btn daily-btn--ghost" hidden>Вернуться к обычным уровням</button>
+      </div>
+    </div>
+  </div>
 
 </div>
 
@@ -142,6 +288,22 @@
     <path d="M3 17.5c2.2 0 2.2-5 4.4-5s2.2 5 4.4 5 2.2-5 4.4-5" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/>
     <circle cx="18.7" cy="12.5" r="2.6" fill="currentColor"/>
     <circle cx="19.5" cy="11.7" r="0.75" fill="#101620"/>
+  </symbol>
+  <symbol id="icon-palette" viewBox="0 0 24 24">
+    <path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.2 0 1.9-.8 1.9-1.7 0-.6-.3-1-.6-1.4-.3-.4-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6h1.4a4.6 4.6 0 0 0 4.6-4.6c0-3.9-3.6-7.1-8.4-7.1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+    <circle cx="7.4" cy="11.2" r="1.3" fill="currentColor"/>
+    <circle cx="9.6" cy="7.4" r="1.3" fill="currentColor"/>
+    <circle cx="14" cy="6.8" r="1.3" fill="currentColor"/>
+    <circle cx="17.3" cy="9.4" r="1.3" fill="currentColor"/>
+  </symbol>
+  <symbol id="icon-video" viewBox="0 0 24 24">
+    <rect x="3.2" y="5.4" width="17.6" height="13.2" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/>
+    <path d="M10.4 9.2l4.6 2.8-4.6 2.8z" fill="currentColor"/>
+  </symbol>
+  <symbol id="icon-trophy" viewBox="0 0 24 24">
+    <path d="M7.6 3.8h8.8v4.6a4.4 4.4 0 0 1-8.8 0z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M7.6 5.3H5.1v1.5a3.1 3.1 0 0 0 3.1 3.1M16.4 5.3h2.5v1.5a3.1 3.1 0 0 1-3.1 3.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+    <path d="M12 12.9v2.6M9.4 19.4h5.2M10.6 15.5h2.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
   </symbol>
 </svg>
 
