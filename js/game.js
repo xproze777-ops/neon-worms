@@ -10,14 +10,15 @@
  *   game:levelchange { level }, game:heartchange { hearts },
  *   game:boosterused { type, ok } — заряд бустера можно списывать только при ok === true
  *   game:locked { id, color } — первый тап по запертой змейке на уровне (подсказка)
- *   game:win { level, boss, finished, shapeName, mode } — уровень пройден (экран победы в main.js)
+ *   game:win { level, boss, finished, shapeName, mode, time, wormCount } — уровень пройден
+ *   (экран победы, панель результата и мини-топ времени — js/main.js)
  * Кнопка «Продолжить» на экране победы присылает game:wincontinue — игра грузит следующий уровень.
  * Окно поражения: кнопка «Продолжить за рекламу» (доступна 1 раз за попытку уровня)
  * отправляет game:adcontinue — рекламу показывает js/main.js через js/vk.js
  * (showRewardedAd). Результат приходит событием game:adcontinue-result { ok }:
  * игра восстанавливает все 3 сердца и продолжает уровень с того же места.
  *
- * «Уровень дня» и «Пробный сложный уровень» (js/levels.js, getDailyLevel):
+ * «Уровень дня» и «Тренировка» (js/levels.js, getDailyLevel):
  * один и тот же клубок на всю календарную дату (mode: 'daily') или новый случайный
  * на каждый запуск (mode: 'practice'). Номер обычного уровня при этом не меняется —
  * он хранится в state.mainLevel, а сам испытание — в state.specialLevel.
@@ -312,7 +313,7 @@ export function createGame(options) {
     silhouette: null,         // «БОСС»: маска силуэта (1 — клетка силуэта) для подсветки поля
     isBoss: false,
     shapeName: '',
-    // режим игры: 'normal' — обычные уровни, 'daily' — «Уровень дня», 'practice' — «Пробный уровень»
+    // режим игры: 'normal' — обычные уровни, 'daily' — «Уровень дня», 'practice' — «Тренировка»
     mode: 'normal',
     // обычный уровень игрока: в него возвращаемся из «Уровня дня» и пробного режима
     mainLevel: clampLevelNumber(config.level),
@@ -322,6 +323,7 @@ export function createGame(options) {
     shakeX: 0,
     shakeY: 0,
     time: 0,                  // общее время анимаций (пульсация неоновой нити)
+    elapsed: 0,               // время прохождения уровня, сек (паузы не считаются)
     // «Комбо»: сколько змеек убрано подряд быстро и когда ушла последняя
     comboCount: 0,
     lastClearTime: 0,
@@ -674,13 +676,13 @@ export function createGame(options) {
 
   /**
    * Стартовый масштаб уровня: маленькие поля видны целиком, а большие
-   * (46x46) открываются приближенными, чтобы змейки было удобно нажимать.
+   * (48x48) открываются приближенными, чтобы змейки было удобно нажимать.
    * Игрок всегда может отъехать ползунком до 0.5x и увидеть всё поле.
    */
   function zoomForGrid(size) {
     const cells = Math.max(1, Math.floor(Number(size) || 1));
     if (cells < AUTO_ZOOM_FROM) return 1;
-    const maxSize = 46;   // максимальная сетка кампании (см. js/levels.js)
+    const maxSize = 48;   // максимальная сетка кампании (см. js/levels.js)
     const t = Math.min(1, (cells - AUTO_ZOOM_FROM) / (maxSize - AUTO_ZOOM_FROM));
     const zoom = AUTO_ZOOM_MIN + t * (AUTO_ZOOM_MAX - AUTO_ZOOM_MIN);
     return Math.round(zoom * 20) / 20;
@@ -1141,10 +1143,12 @@ export function createGame(options) {
 
   /**
    * Быстрый «многослойный неон» вместо дорогого ctx.shadowBlur:
-   * широкий полупрозрачный ореол + средний слой + аура вокруг головы.
+   * широкий полупрозрачный ореол + средний слой + (по флагу) аура вокруг головы.
    * Аддитивное смешивание даёт яркое свечение, а линия рисуется в разы дешевле тени.
+   * @param {boolean} [headAura] — круглый ореол вокруг головы рисуем только при
+   *   наведении, активной подсказке или оглушении; в обычном виде его нет.
    */
-  function drawWormGlow(pts, cell, color, strength) {
+  function drawWormGlow(pts, cell, color, strength, headAura) {
     if (!color || pts.length === 0) return;
     const boost = Math.max(0, strength === undefined ? 1 : strength);
     if (boost <= 0.02) return;
@@ -1174,16 +1178,19 @@ export function createGame(options) {
     tracePath(pts);
     ctx.stroke();
 
-    // мягкая аура вокруг головы: широкое пятно + небольшое яркое ядро
-    ctx.globalAlpha = 0.16 * boost;
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, cell * 0.86, 0, Math.PI * 2);
-    ctx.fill();
+    // мягкая аура вокруг головы: широкое пятно + небольшое яркое ядро.
+    // В обычном состоянии голова остаётся «чистой» — без круглого ореола.
+    if (headAura) {
+      ctx.globalAlpha = 0.16 * boost;
+      ctx.beginPath();
+      ctx.arc(head.x, head.y, cell * 0.86, 0, Math.PI * 2);
+      ctx.fill();
 
-    ctx.globalAlpha = 0.12 * boost;
-    ctx.beginPath();
-    ctx.arc(head.x, head.y, cell * 0.5, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.globalAlpha = 0.12 * boost;
+      ctx.beginPath();
+      ctx.arc(head.x, head.y, cell * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     ctx.restore();
   }
@@ -1281,7 +1288,15 @@ export function createGame(options) {
     // неоновое свечение: два обычных прохода линии без shadowBlur (быстро
     // даже на 100-х уровнях, где на поле сотни змеек). Рисуем под тёмным
     // контуром, чтобы ореол оставался снаружи, а зазор между змейками — чётким.
-    drawWormGlow(pts, cell, worm.color, glowScale);
+    // Круглый ореол вокруг головы — только у «активной» змейки: наведение,
+    // подсказка или оглушение; в обычном виде голова без свечения-пятна.
+    const headHighlighted =
+      worm === hoverWorm ||
+      isPairMateOfHover(worm) ||
+      worm === hoverLockMate ||
+      (worm.hint && state.hint > 0) ||
+      worm.state === 'stun';
+    drawWormGlow(pts, cell, worm.color, glowScale, headHighlighted);
 
     // тёмный контур: даёт чёткий зазор между соседними змейками на плотной сетке
     ctx.globalAlpha = 1;
@@ -2785,6 +2800,9 @@ export function createGame(options) {
       mode: state.mode,
       isDaily: state.mode === 'daily',
       isPractice: state.mode === 'practice',
+      // время прохождения в секундах и число змеек — для панели результата
+      time: state.elapsed,
+      wormCount: state.worms.length,
     });
   }
 
@@ -2813,7 +2831,7 @@ export function createGame(options) {
 
   function nextLevel() {
     if (state.phase !== 'win') return;
-    // «Пробный уровень»: «Продолжить» = ещё одно случайное испытание
+    // «Тренировка»: «Ещё тренировка» = ещё один случайный сложный уровень
     if (state.mode === 'practice') {
       startPractice();
       return;
@@ -2824,7 +2842,7 @@ export function createGame(options) {
       backToMainLevel();
       return;
     }
-    // после 100-го уровня кампания не заканчивается — идёт бесконечный режим
+    // после 200-го уровня кампания не заканчивается — идёт бесконечный режим
     const next = state.level + 1;
     hideOverlay();
     loadLevel(next);
@@ -2857,7 +2875,7 @@ export function createGame(options) {
     emit('game:levelchange', { level: state.mainLevel, mode: 'daily' });
   }
 
-  /** Старт «Пробного сложного уровня»: новый случайный клубок на каждый запуск. */
+  /** Старт «Тренировки»: новый случайный сложный уровень без награды. */
   function startPractice() {
     applyLevelData(getDailyLevel(null, true), { mode: 'practice' });
     draw();
@@ -2898,6 +2916,7 @@ export function createGame(options) {
     }
 
     state.hearts = MAX_HEARTS;
+    state.elapsed = 0;   // новый уровень или рестарт — таймер с нуля
     state.phase = 'play';
     resetCombo();   // новый уровень или рестарт — серия начинается заново
     state.shake = 0;
@@ -3065,7 +3084,7 @@ export function createGame(options) {
   /* ---------- Обновление состояния ---------- */
 
   /**
-   * Скорость уползания. На больших полях (до 46x46) путь до края в клетках
+   * Скорость уползания. На больших полях (до 48x48) путь до края в клетках
    * в разы длиннее, поэтому ускоряем движение — иначе уборка змейки длится
    * по несколько секунд. На маленьких полях остаётся прежней.
    */
@@ -3077,6 +3096,9 @@ export function createGame(options) {
 
   function update(dt) {
     state.time += dt;   // общее время анимаций: пульсация неоновой нити
+    // таймер прохождения: update() не вызывается на паузе (меню, магазин,
+    // «Уровень дня», окно поражения), поэтому время честно останавливается
+    if (state.phase === 'play') state.elapsed += dt;
 
     if (state.shake > 0) {
       state.shake = Math.max(0, state.shake - dt);
@@ -3613,7 +3635,7 @@ export function createGame(options) {
     startDaily(dateSeed) {
       startDaily(dateSeed);
     },
-    /** «Пробный сложный уровень»: каждый раз новый случайный клубок. */
+    /** «Тренировка»: каждый раз новый случайный сложный уровень без награды. */
     startPractice() {
       startPractice();
     },

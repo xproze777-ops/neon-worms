@@ -3,7 +3,22 @@
  * Игровая логика и отрисовка живут в js/game.js.
  */
 
-import { initVK, loadProgress, saveProgress, showLeaderBoard, loadDailyDate, saveDailyDate, showRewardedAd } from './vk.js';
+import {
+  initVK,
+  loadProgress,
+  saveProgress,
+  loadMaxUnlockedLevel,
+  saveMaxUnlockedLevel,
+  showLeaderBoard,
+  loadDailyDate,
+  saveDailyDate,
+  loadBestTimes,
+  saveBestTime,
+  showRewardedAd,
+  loadBoosters,
+  loadBoostersRemote,
+  saveBoosters,
+} from './vk.js';
 import { TOTAL_LEVELS, dateSeedFor } from './levels.js';
 import { createGame } from './game.js';
 import {
@@ -21,7 +36,8 @@ const MAX_HEARTS = 3;
 const DEFAULT_ZOOM = 1;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4.5;
-const BOOSTER_CHARGES = 2;               // стартовые заряды каждого бустера
+const MAX_BOOSTER_CHARGES = 2;          // максимум зарядов каждого бустера
+const BOOSTER_REGEN_INTERVAL = 10 * 60 * 1000; // +1 заряд за 10 минут (600 000 мс)
 const BOOSTER_TYPES = ['hint', 'net', 'flip'];
 const BOOSTER_PROMPTS = {
   net: 'Сачок активен: нажмите на гусеницу, чтобы поймать её',
@@ -35,14 +51,25 @@ const MONTHS_RU = ['января', 'февраля', 'марта', 'апреля
 // неоновые цвета искр фейерверка на экране победы
 const FIREWORK_COLORS = ['#ff4d6d', '#ffd166', '#45e0ff', '#a06bff', '#7cff8a', '#ff8ae2', '#ffffff'];
 
+// ники «соперников» в мини-топе лучшего времени на экране победы
+const WIN_RIVAL_NAMES = [
+  'НеоНчик', 'Гусеница228', 'ZmeiKing', 'ЛюсяПолзуся', 'КиберЧервь',
+  'МаксимПузо', 'Неон-Ниндзя', 'УлиткаX', 'СлизеньПро', 'МиссКлубок',
+];
+
 const state = {
-  level: 1,
+  level: 1,                              // текущий запущенный уровень
+  maxUnlockedLevel: 1,                   // максимальный открытый уровень (при победах только растёт)
   hearts: MAX_HEARTS,
   muted: false,
   paused: false,
   zoom: DEFAULT_ZOOM,
   vkReady: false,
-  boosters: { hint: BOOSTER_CHARGES, net: BOOSTER_CHARGES, flip: BOOSTER_CHARGES },
+  boosters: { hint: MAX_BOOSTER_CHARGES, net: MAX_BOOSTER_CHARGES, flip: MAX_BOOSTER_CHARGES },
+  boosterRegen: { hint: null, net: null, flip: null }, // старт восстановления (мс)
+  boosterRegenTimerId: 0,                // интервал секундной проверки восстановления
+  boosterAdBusyType: null,               // бустер, для которого сейчас идёт реклама
+  boostersFromSave: false,               // заряды загружены из сохранения (иначе облако важнее)
   boosterMode: null,                     // null | 'net' | 'flip'
   shopOpen: false,
   shopPrevPaused: false,                 // была ли пауза до открытия магазина
@@ -54,6 +81,7 @@ const state = {
   lastDailyDone: 0,                      // дата последней полученной награды (YYYYMMDD)
   dailyTimerId: 0,                       // интервал обратного отсчёта
   adContinueBusy: false,                 // реклама «Продолжить за рекламу» уже показывается
+  bestTimes: {},                         // личные рекорды времени по уровням { "1": 12.3 }
 };
 
 const dom = {};
@@ -137,11 +165,11 @@ function setLevelMode(mode) {
 
 /**
  * Бейдж в верхней панели: «Уровень X» или бейдж испытания
- * («УРОВЕНЬ ДНЯ» / «ПРОБНЫЙ УРОВЕНЬ»). Босс-бейдж показываем только на обычных.
+ * («УРОВЕНЬ ДНЯ» / «ТРЕНИРОВКА»). Босс-бейдж показываем только на обычных.
  */
 function renderLevelBadges() {
   const special = state.mode !== 'normal';
-  // «БОСС»-уровни: каждый 10-й (10, 20, … 100 и дальше) — золотой бейдж над номером
+  // «БОСС»-уровни: каждый 10-й (10, 20, … 200 и дальше) — золотой бейдж над номером
   const boss = !special && state.level % 10 === 0;
 
   if (dom.levelBadge) {
@@ -152,7 +180,7 @@ function renderLevelBadges() {
   if (dom.modeBadge) {
     dom.modeBadge.hidden = !special;
     if (special) {
-      dom.modeBadge.textContent = state.mode === 'practice' ? 'ПРОБНЫЙ УРОВЕНЬ' : 'УРОВЕНЬ ДНЯ';
+      dom.modeBadge.textContent = state.mode === 'practice' ? 'ТРЕНИРОВКА' : 'УРОВЕНЬ ДНЯ';
     }
     dom.modeBadge.classList.toggle('is-practice', state.mode === 'practice');
   }
@@ -227,27 +255,150 @@ function boosterButton(type) {
   return dom.boosters.find((button) => button.dataset.booster === type) || null;
 }
 
-/** Добавляет на кнопки бустеров бейджи с количеством зарядов. */
-function ensureBoosterBadges() {
+/** Создаёт на кнопке бейдж зарядов, таймер и метку пополнения за рекламу. */
+function ensureBoosterMeta() {
   BOOSTER_TYPES.forEach((type) => {
     const button = boosterButton(type);
     if (!button) return;
+
     if (!button.querySelector('.booster__badge')) {
       const badge = document.createElement('span');
       badge.className = 'booster__badge';
       badge.setAttribute('aria-hidden', 'true');
       button.appendChild(badge);
     }
+
+    if (!button.querySelector('.booster__status')) {
+      const status = document.createElement('span');
+      status.className = 'booster__status';
+      status.hidden = true;
+
+      const timer = document.createElement('span');
+      timer.className = 'booster__timer';
+      timer.setAttribute('aria-hidden', 'true');
+
+      const regen = document.createElement('span');
+      regen.className = 'booster__regen';
+
+      status.appendChild(timer);
+      status.appendChild(regen);
+      button.appendChild(status);
+    }
   });
 }
 
+/** Заряды бустера в допустимых пределах 0..2. */
+function boosterCharges(type) {
+  const n = Math.floor(Number(state.boosters[type]) || 0);
+  return Math.max(0, Math.min(MAX_BOOSTER_CHARGES, n));
+}
+
+/** Обратный отсчёт в формате ММ:СС. */
+function formatBoosterTimer(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+/** Сколько осталось до бесплатного +1 заряда (0 — таймер не запущен). */
+function boosterRegenRemaining(type, now = Date.now()) {
+  const start = Number(state.boosterRegen[type]);
+  if (!Number.isFinite(start) || start <= 0) return 0;
+  return Math.max(0, start + BOOSTER_REGEN_INTERVAL - now);
+}
+
+/**
+ * Запускает таймер восстановления, если зарядов меньше максимума.
+ * @returns {boolean} изменился ли regenStartTime
+ */
+function ensureBoosterRegenStarted(type, now = Date.now()) {
+  if (BOOSTER_TYPES.indexOf(type) < 0) return false;
+  if (boosterCharges(type) >= MAX_BOOSTER_CHARGES) {
+    if (state.boosterRegen[type]) {
+      state.boosterRegen[type] = null;
+      return true;
+    }
+    return false;
+  }
+  if (!state.boosterRegen[type]) {
+    state.boosterRegen[type] = now;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Восстановление по таймеру: +1 заряд за каждые 10 минут, максимум 2.
+ * Учитывает офлайн-возврат — засчитывает все полные 10-минутные интервалы.
+ * @returns {{ changed: boolean, gained: string[] }}
+ */
+function applyBoosterRegen(now = Date.now()) {
+  let changed = false;
+  const gained = [];
+
+  BOOSTER_TYPES.forEach((type) => {
+    const charges = boosterCharges(type);
+    if (charges >= MAX_BOOSTER_CHARGES) {
+      state.boosters[type] = MAX_BOOSTER_CHARGES;
+      if (state.boosterRegen[type]) {
+        state.boosterRegen[type] = null;
+        changed = true;
+      }
+      return;
+    }
+
+    if (!state.boosterRegen[type]) {
+      state.boosterRegen[type] = now;
+      changed = true;
+      return;
+    }
+
+    const start = Number(state.boosterRegen[type]);
+    const elapsed = now - start;
+    if (!Number.isFinite(elapsed) || elapsed < BOOSTER_REGEN_INTERVAL) return;
+
+    const steps = Math.floor(elapsed / BOOSTER_REGEN_INTERVAL);
+    const next = Math.min(MAX_BOOSTER_CHARGES, charges + steps);
+    if (next > charges) {
+      state.boosters[type] = next;
+      gained.push(type);
+      changed = true;
+    }
+    if (next >= MAX_BOOSTER_CHARGES) {
+      state.boosterRegen[type] = null;
+    } else {
+      state.boosterRegen[type] = start + steps * BOOSTER_REGEN_INTERVAL;
+    }
+  });
+
+  return { changed, gained };
+}
+
+/** Перерисовывает одну кнопку бустера: бейдж, таймер и метку «+🎬». */
 function renderBooster(type) {
   const button = boosterButton(type);
   if (!button) return;
 
-  const charges = Math.max(0, Math.floor(state.boosters[type] || 0));
+  const charges = boosterCharges(type);
+  const maxed = charges >= MAX_BOOSTER_CHARGES;
+  const timerText = formatBoosterTimer(boosterRegenRemaining(type));
+
   const badge = button.querySelector('.booster__badge');
   if (badge) badge.textContent = String(charges);
+
+  const status = button.querySelector('.booster__status');
+  const timerNode = button.querySelector('.booster__timer');
+  const regenNode = button.querySelector('.booster__regen');
+
+  // строка статуса занимает место всегда — высота панели не «прыгает»
+  if (status) status.hidden = false;
+  if (timerNode) timerNode.textContent = maxed ? '' : timerText;
+  if (regenNode) {
+    regenNode.hidden = maxed;
+    // при 0 зарядов метка яркая и обещает сразу максимум
+    regenNode.textContent = charges <= 0 ? `+${MAX_BOOSTER_CHARGES} 🎬` : '+1 🎬';
+  }
 
   const nameNode = button.querySelector('.booster__name');
   const name = nameNode ? nameNode.textContent.trim() : type;
@@ -255,14 +406,128 @@ function renderBooster(type) {
   const empty = charges <= 0;
 
   button.classList.toggle('is-empty', empty);
+  button.classList.toggle('is-low', !maxed && !empty);
   button.classList.toggle('is-active', active);
+  button.classList.toggle('is-loading', state.boosterAdBusyType === type);
   button.setAttribute('aria-pressed', active ? 'true' : 'false');
-  button.setAttribute('aria-disabled', empty ? 'true' : 'false');
-  button.setAttribute('aria-label', empty ? `${name}. Зарядов нет` : `${name}. Зарядов: ${charges}`);
+  button.setAttribute('aria-disabled', 'false');
+
+  if (maxed) {
+    button.setAttribute('aria-label', `${name}. Зарядов: ${charges}. Максимум`);
+  } else if (empty) {
+    button.setAttribute('aria-label', `${name}. Зарядов нет. Следующий через ${timerText}. Нажмите, чтобы пополнить за рекламу`);
+  } else {
+    button.setAttribute('aria-label', `${name}. Зарядов: ${charges}. Следующий через ${timerText}. «+🎬» — пополнить до ${MAX_BOOSTER_CHARGES}`);
+  }
 }
 
 function renderBoosters() {
   BOOSTER_TYPES.forEach(renderBooster);
+}
+
+/** Сохраняет заряды и таймеры бустеров (localStorage + VK Storage). */
+function saveBoosterProgress() {
+  state.boostersFromSave = true;   // локальное сохранение теперь есть
+  const payload = {};
+  BOOSTER_TYPES.forEach((type) => {
+    payload[type] = {
+      charges: boosterCharges(type),
+      regenStartTime: state.boosterRegen[type] || null,
+    };
+  });
+  saveBoosters(payload).catch((error) => {
+    console.warn('[main] не удалось сохранить заряды бустеров:', error);
+  });
+}
+
+/** Применяет загруженное сохранение зарядов бустеров. */
+function applySavedBoosters(saved) {
+  if (!saved) return false;
+  let applied = false;
+  BOOSTER_TYPES.forEach((type) => {
+    const entry = saved[type];
+    if (!entry) return;
+    const charges = Math.floor(Number(entry.charges));
+    if (!Number.isFinite(charges)) return;
+    state.boosters[type] = Math.max(0, Math.min(MAX_BOOSTER_CHARGES, charges));
+    state.boosterRegen[type] = entry.regenStartTime ? Number(entry.regenStartTime) : null;
+    applied = true;
+  });
+  return applied;
+}
+
+/** Секундная проверка: начисляет заряды и обновляет таймеры на кнопках. */
+function boosterTick() {
+  const { changed, gained } = applyBoosterRegen();
+  if (changed) saveBoosterProgress();
+  renderBoosters();
+  if (gained.length > 0 && !state.paused) {
+    const names = gained.map((type) => `«${BOOSTER_NAMES[type] || type}»`).join(', ');
+    showBoosterToast(`Восстановлен заряд: ${names}`, 2200);
+  }
+}
+
+function stopBoosterRegenTimer() {
+  if (state.boosterRegenTimerId) {
+    window.clearInterval(state.boosterRegenTimerId);
+    state.boosterRegenTimerId = 0;
+  }
+}
+
+function startBoosterRegenTimer() {
+  stopBoosterRegenTimer();
+  state.boosterRegenTimerId = window.setInterval(boosterTick, 1000);
+}
+
+/** Подтягивает заряды из облака и объединяет их с локальными. */
+async function syncBoostersFromCloud() {
+  if (!state.vkReady) return;
+  let remote = null;
+  try {
+    remote = await loadBoostersRemote();
+  } catch (error) {
+    console.warn('[main] не удалось загрузить заряды бустеров из облака:', error);
+    return;
+  }
+  if (!remote) return;
+
+  // локального сохранения нет (новое устройство) — облако главнее
+  const trustRemote = !state.boostersFromSave;
+  let merged = false;
+  BOOSTER_TYPES.forEach((type) => {
+    const entry = remote[type];
+    if (!entry) return;
+    const localCharges = boosterCharges(type);
+    if (trustRemote) {
+      state.boosters[type] = entry.charges;
+      state.boosterRegen[type] = entry.charges >= MAX_BOOSTER_CHARGES
+        ? null
+        : (entry.regenStartTime || null);
+      merged = true;
+      return;
+    }
+    if (entry.charges > localCharges) {
+      // на другом устройстве зарядов больше — берём их
+      state.boosters[type] = entry.charges;
+      state.boosterRegen[type] = entry.charges >= MAX_BOOSTER_CHARGES
+        ? null
+        : (entry.regenStartTime || null);
+      merged = true;
+    } else if (entry.charges === localCharges && entry.regenStartTime && localCharges < MAX_BOOSTER_CHARGES) {
+      // зарядов поровну — берём более ранний старт восстановления
+      const localStart = Number(state.boosterRegen[type]) || 0;
+      if (!localStart || entry.regenStartTime < localStart) {
+        state.boosterRegen[type] = Number(entry.regenStartTime);
+        merged = true;
+      }
+    }
+  });
+
+  if (!merged) return;
+  state.boostersFromSave = true;
+  applyBoosterRegen();
+  renderBoosters();
+  saveBoosterProgress();
 }
 
 function ensureBoosterToast() {
@@ -315,14 +580,25 @@ function setBoosterMode(mode) {
   emit('game:boostermode', { mode: next });
 }
 
-function handleBoosterClick(type) {
-  if (!type || state.paused) return;
+/**
+ * Клик по бустеру.
+ * • 0 зарядов или нажатие на метку «+🎬» — Rewarded-реклама и полное пополнение;
+ * • иначе — обычное применение бустера.
+ */
+function handleBoosterClick(type, event) {
+  if (!type || BOOSTER_TYPES.indexOf(type) < 0) return;
+
+  const target = event && event.target;
+  const regenHit = target && typeof target.closest === 'function' && target.closest('.booster__regen');
+
+  if (boosterCharges(type) <= 0 || regenHit) {
+    void handleBoosterAdRefill(type);
+    return;
+  }
+
+  if (state.paused) return;
 
   if (type === 'hint') {
-    if ((state.boosters.hint || 0) <= 0) {
-      showBoosterToast('Заряды подсказки закончились', 1800);
-      return;
-    }
     // подсказка не должна работать одновременно с режимом выбора цели
     if (state.boosterMode) setBoosterMode(null);
     emit('game:booster', { type: 'hint' });
@@ -335,12 +611,44 @@ function handleBoosterClick(type) {
     return;
   }
 
-  if ((state.boosters[type] || 0) <= 0) {
-    showBoosterToast('Заряды закончились', 1800);
+  setBoosterMode(type);
+}
+
+/**
+ * Пополнение бустера за Rewarded-рекламу: восстанавливает до максимума (2),
+ * сбрасывает таймер восстановления и сохраняет прогресс.
+ */
+async function handleBoosterAdRefill(type) {
+  if (!type || state.boosterAdBusyType) return;
+
+  const wasPaused = state.paused;
+  state.boosterAdBusyType = type;
+  renderBooster(type);
+
+  let result = null;
+  try {
+    result = await showRewardedAd();
+  } catch (error) {
+    console.warn('[main] не удалось показать рекламу за бустер:', error);
+    result = null;
+  } finally {
+    state.boosterAdBusyType = null;
+  }
+
+  // VK сворачивает приложение на время рекламы и ставит игру на паузу
+  if (state.paused && !wasPaused) setPaused(false);
+
+  if (!(result && result.ok)) {
+    renderBooster(type);
+    showBoosterToast('Реклама сейчас недоступна — попробуйте ещё раз', 2800);
     return;
   }
 
-  setBoosterMode(type);
+  state.boosters[type] = MAX_BOOSTER_CHARGES;
+  state.boosterRegen[type] = null;
+  saveBoosterProgress();
+  renderBoosters();
+  showBoosterToast(`«${BOOSTER_NAMES[type] || type}» пополнен до ${MAX_BOOSTER_CHARGES} 🎬`, 2400);
 }
 
 /** Игра сообщает, что бустер реально применён (ok) или не сработал. */
@@ -365,9 +673,11 @@ function onBoosterUsed(event) {
     return;
   }
 
-  state.boosters[type] = Math.max(0, (state.boosters[type] || 0) - 1);
+  state.boosters[type] = Math.max(0, boosterCharges(type) - 1);
+  ensureBoosterRegenStarted(type);  // с этого момента тикает восстановление
   state.boosterMode = null;      // режим выбора закрывается после применения
   hideBoosterToast();
+  saveBoosterProgress();
   renderBoosters();
 }
 
@@ -580,13 +890,164 @@ function showWinToast(text, ms) {
   }, ms || 3200);
 }
 
+/** Время на экране победы: ММ:СС.Д (часы появляются только при необходимости). */
+function formatWinTime(seconds) {
+  const totalTenths = Math.max(0, Math.round((Number(seconds) || 0) * 10));
+  const tenths = totalTenths % 10;
+  const totalSeconds = Math.floor(totalTenths / 10);
+  const sec = totalSeconds % 60;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const min = totalMinutes % 60;
+  const hours = Math.floor(totalMinutes / 60);
+  if (hours > 0) {
+    return `${hours}:${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${tenths}`;
+  }
+  return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${tenths}`;
+}
+
+/** Быстрый детерминированный хеш строки — seed для «соперников». */
+function hashSeed(text) {
+  let hash = 2166136261;
+  const source = String(text);
+  for (let i = 0; i < source.length; i += 1) {
+    hash ^= source.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+/** Детерминированный генератор чисел 0..1 (mulberry32). */
+function seededRandom(seed) {
+  let value = seed >>> 0;
+  return function random() {
+    value = (value + 0x6d2b79f5) >>> 0;
+    let t = value;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Мини-топ лучшего времени: три «соперника» + игрок.
+ * Время соперников зависит от числа змеек на уровне, поэтому для одного
+ * и того же уровня оно всегда одинаковое. Показываем тройку лидеров,
+ * а если игрок в неё не попал — его строку добавляем четвёртой.
+ */
+function buildWinTop(detail, playerTime) {
+  const level = Math.max(1, Math.floor(Number(detail && detail.level)) || 1);
+  const worms = Math.max(3, Math.floor(Number(detail && detail.wormCount)) || 20);
+  const mode = detail && detail.mode ? String(detail.mode) : 'normal';
+  const random = seededRandom(hashSeed(`${mode}:${level}:${worms}`));
+
+  const names = WIN_RIVAL_NAMES.slice();
+  const rivals = [];
+  const factors = [0.78, 0.98, 1.22];
+
+  for (let i = 0; i < factors.length; i += 1) {
+    const nameIndex = Math.floor(random() * names.length);
+    const name = names.splice(nameIndex, 1)[0] || `Игрок ${i + 2}`;
+    const jitter = 0.94 + random() * 0.12;
+    let time = Math.max(3, Math.round(worms * 1.35 * factors[i] * jitter * 10) / 10);
+    // одинаковое время у двух строк выглядит как ошибка — разводим на 0.4 с
+    for (let k = 0; k < rivals.length; k += 1) {
+      if (Math.abs(rivals[k].time - time) < 0.3) {
+        time = Math.round((time + 0.4) * 10) / 10;
+      }
+    }
+    rivals.push({ name, time, me: false });
+  }
+
+  const entries = rivals.concat([{ name: 'Вы', time: Math.max(0, playerTime), me: true }]);
+  entries.sort((a, b) => a.time - b.time);
+  entries.forEach((entry, index) => {
+    entry.rank = index + 1;
+  });
+
+  const top = entries.slice(0, 3);
+  // если игрок не попал в тройку — добавляем его строку последней, без «дыры» в нумерации
+  if (!top.some((entry) => entry.me)) {
+    const me = entries.find((entry) => entry.me);
+    if (me) top.push(me);
+  }
+  return top;
+}
+
+/** Заполняет панель результата: название уровня, время, рекорд и топ-3. */
+function renderWinStats(detail) {
+  const info = detail || {};
+  const time = Math.max(0, Number(info.time) || 0);
+  const mode = info.mode === 'daily' || info.mode === 'practice' ? info.mode : 'normal';
+  const level = Math.max(1, Math.floor(Number(info.level)) || state.level || 1);
+
+  if (dom.winLevelTitle) {
+    dom.winLevelTitle.textContent = mode === 'daily'
+      ? 'Уровень дня'
+      : (mode === 'practice' ? 'Тренировка' : `Уровень ${level}`);
+  }
+  if (dom.winLevelShape) {
+    const shape = mode === 'normal' ? String(info.shapeName || '') : '';
+    dom.winLevelShape.textContent = shape;
+    dom.winLevelShape.hidden = !shape;
+  }
+  if (dom.winTimeValue) dom.winTimeValue.textContent = formatWinTime(time);
+
+  // личный рекорд храним только для обычных уровней кампании
+  const key = String(level);
+  const previousBest = mode === 'normal' ? Number(state.bestTimes[key]) || 0 : 0;
+  const isRecord = mode === 'normal' && time > 0
+    && (!previousBest || time < previousBest - 0.05);
+
+  if (isRecord) {
+    state.bestTimes[key] = Math.round(time * 10) / 10;
+    saveBestTime(level, time).catch((error) => {
+      console.warn('[main] не удалось сохранить рекорд времени:', error);
+    });
+  }
+  if (dom.winRecordBadge) dom.winRecordBadge.hidden = !isRecord;
+
+  const top = buildWinTop(info, time);
+  if (dom.winTopList) {
+    dom.winTopList.textContent = '';
+    top.forEach((entry, index) => {
+      const row = document.createElement('li');
+      row.className = 'win-top__row' + (entry.me ? ' is-me' : '');
+
+      const rank = document.createElement('span');
+      rank.className = 'win-top__rank';
+      rank.textContent = String(entry.rank || index + 1);
+
+      const name = document.createElement('span');
+      name.className = 'win-top__name';
+      name.textContent = entry.me ? 'Вы' : entry.name;
+
+      const value = document.createElement('span');
+      value.className = 'win-top__time';
+      value.textContent = formatWinTime(entry.time);
+
+      row.appendChild(rank);
+      row.appendChild(name);
+      row.appendChild(value);
+      dom.winTopList.appendChild(row);
+    });
+  }
+}
+
 function showWinScreen(detail) {
   const overlay = dom.winOverlay;
   if (!overlay) return;
 
   hideWinToast();
   if (dom.winBossLabel) dom.winBossLabel.hidden = !(detail && detail.boss);
-  // 100-й уровень: кампания пройдена, дальше начинается бесконечный режим
+  renderWinStats(detail);
+
+  // «Тренировка»: главная кнопка запускает ещё один случайный уровень,
+  // рядом появляется второстепенный возврат к обычному уровню
+  const practice = !!(detail && detail.mode === 'practice');
+  if (dom.btnWinContinue) dom.btnWinContinue.textContent = practice ? 'Ещё тренировка' : 'Продолжить';
+  if (dom.btnWinBack) dom.btnWinBack.hidden = !practice;
+
+  // 200-й уровень: кампания пройдена, дальше начинается бесконечный режим
   if (detail && detail.finished) {
     showWinToast('Кампания пройдена! Дальше — бесконечные уровни.', 4200);
   }
@@ -758,7 +1219,7 @@ function startDailyGame() {
   else emit('game:restart', { level: state.level });
 }
 
-/** Запуск «Пробного сложного уровня» — новый клубок каждый раз. */
+/** Запуск «Тренировки» — новый случайный сложный уровень без награды. */
 function startPracticeGame() {
   closeDailyPanel();
   hideWinScreen();
@@ -797,7 +1258,9 @@ function claimDailyReward() {
   }
 
   const type = BOOSTER_TYPES[Math.floor(Math.random() * BOOSTER_TYPES.length)];
-  state.boosters[type] = (state.boosters[type] || 0) + 1;
+  state.boosters[type] = Math.min(MAX_BOOSTER_CHARGES, boosterCharges(type) + 1);
+  ensureBoosterRegenStarted(type);   // на максимуме таймер сбрасывается сам
+  saveBoosterProgress();
   renderBoosters();
 
   state.lastDailyDone = seed;
@@ -822,39 +1285,69 @@ function readSoundPreference() {
 }
 
 /**
- * Сетка быстрого выбора уровня в окне паузы:
- * кнопки 1–TOTAL_LEVELS (100 уровней кампании), компактно, с прокруткой.
+ * Сколько кнопок уровней показывать: вся кампания (TOTAL_LEVELS)
+ * плюс уже открытые бесконечные уровни за её пределами.
  */
-function buildLevelGrid() {
-  if (!dom.pauseLevels || dom.levelButtons.length > 0) return;
+function levelGridLimit() {
+  return Math.max(TOTAL_LEVELS, state.maxUnlockedLevel, state.level);
+}
+
+/** Достраивает недостающие кнопки уровней (кампания + открытые дальше). */
+function ensureLevelButtons() {
+  if (!dom.pauseLevels) return;
+  const limit = levelGridLimit();
+  if (dom.levelButtons.length >= limit) return;
 
   const fragment = document.createDocumentFragment();
-  for (let i = 1; i <= TOTAL_LEVELS; i += 1) {
+  for (let i = dom.levelButtons.length + 1; i <= limit; i += 1) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'pause-level-btn';
     button.dataset.level = String(i);
     button.textContent = String(i);
-    if (i % 10 === 0) {
-      // босс-уровни выделены золотой рамкой и иконкой короны (см. style.css)
-      button.classList.add('is-boss');
-      button.setAttribute('aria-label', `Босс-уровень ${i}`);
-    } else {
-      button.setAttribute('aria-label', `Перейти на уровень ${i}`);
-    }
     fragment.appendChild(button);
     dom.levelButtons.push(button);
   }
   dom.pauseLevels.appendChild(fragment);
+}
+
+/** Экран выбора уровней в окне паузы: создаём недостающие кнопки и обновляем их вид. */
+function buildLevelGrid() {
+  if (!dom.pauseLevels) return;
+  ensureLevelButtons();
   renderLevelGrid();
 }
 
-/** Подсвечивает неоновой рамкой кнопку текущего уровня. */
+/**
+ * Обновляет кнопки уровней:
+ *  • level > maxUnlockedLevel — закрыт (disabled, замок 🔒);
+ *  • level < maxUnlockedLevel — пройден (спокойная зелёно-бирюзовая рамка с галочкой);
+ *  • level === текущий — яркая неоновая рамка;
+ *  • кратные 10 — босс-уровни (золотая рамка с короной).
+ */
 function renderLevelGrid() {
   if (!dom.levelButtons) return;
+  ensureLevelButtons();
   dom.levelButtons.forEach((button) => {
-    const isActive = Number(button.dataset.level) === state.level;
+    const n = Number(button.dataset.level);
+    const isActive = n === state.level;
+    const isLocked = n > state.maxUnlockedLevel;
+    const isCleared = n < state.maxUnlockedLevel;
+
     button.classList.toggle('is-active', isActive);
+    button.classList.toggle('is-cleared', isCleared && !isActive);
+    button.classList.toggle('is-locked', isLocked);
+    button.classList.toggle('is-boss', n % 10 === 0);
+    button.disabled = isLocked;
+    button.textContent = isLocked ? `${n} 🔒` : String(n);
+
+    if (isLocked) {
+      button.setAttribute('aria-label', `Уровень ${n} закрыт. Пройдите предыдущий уровень`);
+    } else if (n % 10 === 0) {
+      button.setAttribute('aria-label', `Босс-уровень ${n}`);
+    } else {
+      button.setAttribute('aria-label', `Перейти на уровень ${n}`);
+    }
     button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
     if (isActive) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
@@ -862,12 +1355,35 @@ function renderLevelGrid() {
 }
 
 /**
- * Быстрый переход на выбранный уровень кампании:
+ * Победа открывает следующий уровень: maxUnlockedLevel только растёт,
+ * поэтому перепрохождение старых уровней ничего не «закрывает».
+ * @param {number} level номер открываемого уровня
+ */
+function raiseMaxUnlocked(level) {
+  const n = Math.floor(Number(level));
+  if (!Number.isFinite(n) || n < 1) return;
+  if (n <= state.maxUnlockedLevel) return;
+
+  state.maxUnlockedLevel = n;
+  renderLevelGrid();
+  saveMaxUnlockedLevel(n).catch((error) => {
+    console.warn('[main] не удалось сохранить максимум уровней:', error);
+  });
+}
+
+/**
+ * Переход на выбранный уровень кампании:
  * грузим уровень, сохраняем его, закрываем паузу и возвращаем 3 сердца.
+ * Закрытый уровень не запускается — подсказываем пройти предыдущий.
  */
 function selectLevel(level) {
   const n = Math.floor(Number(level));
-  if (!Number.isFinite(n) || n < 1 || n > TOTAL_LEVELS) return;
+  if (!Number.isFinite(n) || n < 1 || n > levelGridLimit()) return;
+
+  if (n > state.maxUnlockedLevel) {
+    showBoosterToast('Пройдите предыдущий уровень, чтобы открыть', 2200);
+    return;
+  }
 
   if (state.boosterMode) setBoosterMode(null);
   hideBoosterToast();
@@ -1190,6 +1706,10 @@ function bindEvents() {
   if (dom.btnWinLeaderboard) {
     dom.btnWinLeaderboard.addEventListener('click', handleLeaderboardClick);
   }
+  // «Вернуться к уровню» — второстепенная кнопка после победы в «Тренировке»
+  if (dom.btnWinBack) {
+    dom.btnWinBack.addEventListener('click', backToNormalLevels);
+  }
 
   // сетка «Выбор уровня» в окне паузы
   if (dom.pauseLevels) {
@@ -1228,7 +1748,7 @@ function bindEvents() {
 
   if (dom.boosters) {
     dom.boosters.forEach((button) => {
-      button.addEventListener('click', () => handleBoosterClick(button.dataset.booster));
+      button.addEventListener('click', (event) => handleBoosterClick(button.dataset.booster, event));
     });
   }
 
@@ -1251,24 +1771,30 @@ function bindEvents() {
     observer.observe(dom.holder);
   }
 
-  // сворачивание вкладки/приложения — ставим паузу
+  // сворачивание вкладки/приложения — ставим паузу, возврат — сразу догоняем таймеры
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && !state.paused) setPaused(true);
+    else if (!document.hidden) boosterTick();
   });
   window.addEventListener('vk:viewhide', () => {
     if (!state.paused) setPaused(true);
   });
+  window.addEventListener('vk:viewrestore', () => boosterTick());
 
   // внешние изменения интерфейса (например, из game.js)
   window.addEventListener('game:levelchange', (event) => {
     hideWinScreen();             // при смене уровня экран победы закрывается
     const detail = event.detail || {};
     if (detail.mode === 'daily' || detail.mode === 'practice') {
-      // «Уровень дня»/«Пробный уровень»: номер обычного уровня не меняем
+      // «Уровень дня»/«Тренировка»: номер обычного уровня не меняем
       setLevelMode(detail.mode);
     } else {
       setLevelMode('normal');
-      if (detail.level !== undefined) setLevel(detail.level);
+      if (detail.level !== undefined) {
+        setLevel(detail.level);
+        // запасной вариант: открытый уровень не должен «потеряться»
+        raiseMaxUnlocked(detail.level);
+      }
     }
     if (state.boosterMode) setBoosterMode(null);
   });
@@ -1285,12 +1811,17 @@ function bindEvents() {
     const detail = event.detail || {};
     showWinScreen(detail);
 
+    // победа на обычном уровне N открывает N + 1 (уже открытые уровни не закрываются)
+    if (detail.mode === 'normal' || detail.mode === undefined) {
+      raiseMaxUnlocked(detail.level + 1);
+    }
+
     if (detail.mode === 'daily') {
       // «Уровень дня»: награда +1 заряд случайного бустера (раз в день)
       const reward = claimDailyReward();
       showWinToast(reward.text, reward.ok ? 4200 : 3600);
     } else if (detail.mode === 'practice') {
-      showWinToast('Пробный уровень пройден! «Продолжить» — новый клубок', 3800);
+      showWinToast('Тренировка пройдена! «Ещё тренировка» — новый клубок', 3800);
     }
   });
 
@@ -1341,8 +1872,14 @@ function cacheDom() {
   dom.winOverlay = document.getElementById('win-overlay');
   dom.winBossLabel = document.getElementById('win-boss-label');
   dom.winToast = document.getElementById('win-toast');
+  dom.winLevelTitle = document.getElementById('win-level-title');
+  dom.winLevelShape = document.getElementById('win-level-shape');
+  dom.winTimeValue = document.getElementById('win-time-value');
+  dom.winRecordBadge = document.getElementById('win-record-badge');
+  dom.winTopList = document.getElementById('win-top-list');
   dom.fireworksCanvas = document.getElementById('fireworks-canvas');
   dom.btnWinContinue = document.getElementById('btn-win-continue');
+  dom.btnWinBack = document.getElementById('btn-win-back');
   dom.btnWinLeaderboard = document.getElementById('btn-win-leaderboard');
   // магазин скинов
   dom.btnSkins = document.getElementById('btn-skins');
@@ -1356,8 +1893,17 @@ async function boot() {
   cacheDom();
   buildLevelGrid();
 
-  ensureBoosterBadges();
+  ensureBoosterMeta();
+  // заряды бустеров и таймеры восстановления (localStorage — мгновенно)
+  try {
+    state.boostersFromSave = applySavedBoosters(await loadBoosters());
+  } catch (error) {
+    console.warn('[main] не удалось загрузить заряды бустеров:', error);
+    state.boostersFromSave = false;
+  }
+  if (applyBoosterRegen().changed) saveBoosterProgress(); // догоняем офлайн-восстановление
   renderBoosters();
+  startBoosterRegenTimer();
 
   setMuted(readSoundPreference());
   setHearts(MAX_HEARTS);
@@ -1370,9 +1916,18 @@ async function boot() {
   // прогресс скинов загружаем до создания поля — выбранный скин сразу применится
   await initSkins();
 
-  const level = await loadProgress();
-  setLevel(level);
+  // текущий уровень и максимальный открытый прогресс (localStorage + VK Storage)
+  const [level, savedMax] = await Promise.all([loadProgress(), loadMaxUnlockedLevel()]);
+  // старые сохранения без maxUnlockedLevel: открытый прогресс берём из текущего уровня
+  state.maxUnlockedLevel = Math.max(1, level, savedMax);
+  setLevel(level);                       // бейдж «Уровень» + отрисовка сетки уровней
   saveProgress(state.level);
+  if (savedMax !== state.maxUnlockedLevel) {
+    // записываем «догоняющее» значение, чтобы прогресс не потерялся на другом устройстве
+    saveMaxUnlockedLevel(state.maxUnlockedLevel).catch((error) => {
+      console.warn('[main] не удалось сохранить максимум уровней:', error);
+    });
+  }
 
   // игровое поле: уровни из js/levels.js, отрисовка и логика — js/game.js
   game = createGame({
@@ -1387,12 +1942,21 @@ async function boot() {
   if (state.boosterMode) emit('game:boostermode', { mode: state.boosterMode });
 
   state.vkReady = await initVK();
+  // заряды бустеров: объединяем локальное сохранение с VK Storage
+  void syncBoostersFromCloud();
   // «Уровень дня»: дата последней награды — чтобы не выдать её дважды за день
   try {
     state.lastDailyDone = await loadDailyDate();
   } catch (error) {
     console.warn('[main] не удалось загрузить дату «Уровня дня»:', error);
     state.lastDailyDone = 0;
+  }
+  // личные рекорды времени по уровням (localStorage + VK Storage)
+  try {
+    state.bestTimes = await loadBestTimes();
+  } catch (error) {
+    console.warn('[main] не удалось загрузить рекорды времени:', error);
+    state.bestTimes = {};
   }
   if (dom.btnDaily) {
     dom.btnDaily.classList.toggle('is-ready', Number(state.lastDailyDone) !== todaySeed());

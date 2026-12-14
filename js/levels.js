@@ -1,13 +1,14 @@
 /**
- * js/levels.js — 100 уровней-клубков из змеек (двухэтапная генерация)
- * и бесконечный режим после 100-го уровня.
+ * js/levels.js — 200 уровней-клубков из змеек (двухэтапная генерация)
+ * и бесконечный режим после 200-го уровня.
  *
  * Генерация идёт в два этапа.
  *
  * ЭТАП 1 — «Плотная нарезка поля».
- *   Сетка NxN растёт по формуле от номера уровня: ур.1 — 5x5, ур.10 — 9x9,
- *   ур.50 — 26x26, ур.99–100 — 46x46 (см. gridSizeFor). У боссов поле равно
- *   размеру сетки, а спавн идёт внутри силуэта. Режется на извилистые пути
+ *   Сетка NxN растёт по формуле от номера уровня: ур.1 — 5x5, ур.10 — 8x8,
+ *   ур.50 — 24x24, ур.100 — 44x44, ур.101–200 — 44x44…48x48 (см. gridSizeFor).
+ *   У боссов поле равно размеру сетки, а спавн идёт внутри силуэта. Поле режется
+ *   на извилистые пути
  *   по 3–10 клеток. Начинаем с центра: самые «центральные» клетки разбираются
  *   первыми, поэтому в середине поля не бывает пустой дыры — там всегда
  *   переплетение змеек. Заполняется 88–95% площади. Мелкие островки из 1–2
@@ -62,8 +63,9 @@
  *
  * «КЛЮЧ И ЗАМОК» (с 15-го уровня).
  *   На уровнях 15–22 создаётся 1 пара, на 23–30 — 2, с 31-го — 2–3 пары,
- *   с 50-го — 4 пары (четыре цвета: золотая #ffd700, малиновая #ff4dff,
- *   мятная #66ffcc и оранжевая #ff8a3d). Одна змейка получает keyId (ключ),
+ *   с 50-го — 4 пары, с 101-го — 4–5 пар (пять цветов: золотая #ffd700,
+ *   малиновая #ff4dff, мятная #66ffcc, оранжевая #ff8a3d и голубая #38bdf8).
+ *   Одна змейка получает keyId (ключ),
  *   другая — lockId (замок) с тем же номером и цветом lockColor.
  *   Ключ и замок выбираются только среди обычных свободных змеек (без pairId,
  *   frozen и sleepMoves), а сон и лёд после этого их уже не берут — механики
@@ -72,25 +74,31 @@
  *   (keyWorm.order < lockWorm.order), поэтому к моменту, когда запертую змейку
  *   нужно выпускать, её ключ уже уполз и замок открыт. Уровень проходим на 100%.
  *
- * «БОСС-УРОВНИ» (каждый 10-й: 10, 20, ... 100).
- *   Уровень получает флаг isBoss: true и маску силуэта allowedMask. Силуэты
- *   красиво чередуются: Сердце, Бабочка, Корона, Пятиконечная звезда, Алмаз,
- *   Четырёхлистный клевер, Щит, Песочные часы, Кошачья голова, Финальный кубок.
- *   Спавн змеек идёт только внутри маски, клетки вне силуэта заблокированы.
+ * «БОСС-УРОВНИ» (каждый 10-й: 10, 20, ... 200).
+ *   Уровень получает флаг isBoss: true и маску силуэта allowedMask. Двадцать
+ *   силуэтов идут строго по порядку: Сердце, Знак вопроса, Бабочка, Череп,
+ *   Замочная скважина, Бесконечность, Якорь, Корона, Пятиконечная звезда,
+ *   Кубок, Ракета, Клевер, Песочные часы, Восклицательный знак, Спираль,
+ *   Щит, Кошачья голова, Алмаз, Молния, Гранд-корона.
+ *   У силуэтов есть внутренние пустые вырезы (глазницы, иллюминатор, петли,
+ *   самоцветы) и отдельные элементы (точка «?» и «!»). Вытянутые силуэты
+ *   строятся пропорционально: высота больше ширины, а клетки по бокам пустые.
+ *   Спавн змеек идёт только внутри маски, клетки вне силуэта и внутри вырезов
+ *   заблокированы.
  *   При этом лучи выезда в обратной разборке проверяются только на столкновение
  *   с другими змейками — пустые клетки вне силуэта не мешают змейке уползти
  *   за экран, поэтому босс всегда разбирается. Готовый уровень отдаёт игрушке
  *   ещё и silhouette (1 — клетка силуэта), чтобы js/game.js подсветил форму.
  *
- * «БЕСКОНЕЧНЫЙ РЕЖИМ» (после 100-го уровня).
- *   Уровни 101, 102, ... генерируются по номеру уровня на максимальной сетке
- *   46x46 со всеми механиками. Каждый 10-й бесконечный уровень снова босс:
- *   силуэты идут по кругу и растягиваются на всё поле 46x46.
+ * «БЕСКОНЕЧНЫЙ РЕЖИМ» (после 200-го уровня).
+ *   Уровни 201, 202, ... генерируются по номеру уровня на сетке 48x48 со всеми
+ *   механиками. Каждый 10-й бесконечный уровень снова босс: силуэты идут по
+ *   кругу (210 — Сердце, 220 — Знак вопроса, ... 400 — Гранд-корона).
  */
 
 /* ---------- Общее ---------- */
 
-export const TOTAL_LEVELS = 100;
+export const TOTAL_LEVELS = 200;
 
 /* ---------- Палитра змеек ---------- */
 
@@ -124,11 +132,14 @@ const PAIR_SEARCH_LIMIT = 10;     // сколько нарезок пробуе�
 /* ---------- Прогрессия сложности: сетка, змейки, помехи ---------- */
 
 const GRID_START = 5;             // уровень 1 — поле 5x5
-const GRID_PER_LEVEL = 0.42;      // +1 клетка примерно каждые 2.4 уровня
-const GRID_MAX = 46;              // уровни 99–100 — поле 46x46
+const GRID_PER_LEVEL = 0.39;      // +1 клетка примерно каждые 2.6 уровня
+const GRID_CAMPAIGN_MAX = 44;     // уровень 100 — поле 44x44
+const GRID_MAX = 48;              // уровень 200 и бесконечный режим
+const GRID_TAIL_STEP = 25;        // +1 клетка каждые 25 уровней после 100-го
 const WORM_SCALE = 0.484;         // число змеек ≈ WORM_SCALE * площадь^WORM_POWER
 const WORM_POWER = 0.869;         // чуть меньше единицы: большие поля — плотнее
 const BIG_OBSTACLE_LEVEL = 50;    // с 50-го уровня помех заметно больше
+const ENDLESS_START = TOTAL_LEVELS + 1; // с 201-го уровня — бесконечный режим
 
 /** 4 направления движения: вправо, вниз, влево, вверх. */
 const DIRECTIONS = [
@@ -170,6 +181,35 @@ function maskFromPredicate(size, predicate) {
   return mask;
 }
 
+/** Вырезает круглое отверстие: 0 — пустая клетка внутри силуэта. */
+function punchCircle(mask, cx, cy, radius) {
+  const size = mask.length;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= radius) mask[y][x] = 0;
+    }
+  }
+  return mask;
+}
+
+/** Строит маску по выпуклому/вогнутому многоугольнику (нормированные точки 0..1). */
+function maskFromPolygon(size, points) {
+  const polygon = points.map(([px, py]) => [px * size, py * size]);
+  return maskFromPredicate(size, (x, y) => {
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+      const xi = polygon[i][0];
+      const yi = polygon[i][1];
+      const xj = polygon[j][0];
+      const yj = polygon[j][1];
+      const crosses = (yi > y) !== (yj > y)
+        && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+      if (crosses) inside = !inside;
+    }
+    return inside;
+  });
+}
+
 /** Пятиконечная звезда: пять лучей и симметричные впадины между ними. */
 function starMask(size) {
   const center = size / 2;
@@ -188,6 +228,11 @@ function starMask(size) {
   });
 }
 
+/** Босс «Звезда»: пятиконечная звезда с внутренним вырезом в центре. */
+function starBossMask(size) {
+  return punchCircle(starMask(size), size / 2, size / 2, size * 0.085);
+}
+
 /** Четырёхлистный клевер: четыре крупных лепестка вокруг центра. */
 function cloverMask(size) {
   const center = size / 2;
@@ -199,7 +244,7 @@ function cloverMask(size) {
     [center - offset, center + offset],
     [center + offset, center + offset],
   ];
-  return maskFromPredicate(size, (x, y) => {
+  const mask = maskFromPredicate(size, (x, y) => {
     // центр клевера заполнен, чтобы лепестки не распадались на отдельные пятна
     if (Math.hypot(x - center, y - center) <= size * 0.16) return true;
     for (let i = 0; i < leaves.length; i += 1) {
@@ -207,6 +252,11 @@ function cloverMask(size) {
     }
     return false;
   });
+  // у каждого лепестка — круглый внутренний вырез
+  for (let i = 0; i < leaves.length; i += 1) {
+    punchCircle(mask, leaves[i][0], leaves[i][1], size * 0.06);
+  }
+  return mask;
 }
 
 /** Точка внутри треугольника (для ушей кошачьей головы). */
@@ -219,12 +269,12 @@ function pointInTriangle(px, py, ax, ay, bx, by, cx, cy) {
   return !(hasNeg && hasPos);
 }
 
-/** Кошачья голова: круглый череп и два треугольника-уха. */
+/** Кошачья голова: круглый череп, два уха и пустые глазницы. */
 function catMask(size) {
   const cx = size / 2;
   const cy = size * 0.56;
   const radius = size * 0.46;
-  return maskFromPredicate(size, (x, y) => {
+  const mask = maskFromPredicate(size, (x, y) => {
     if (Math.hypot(x - cx, y - cy) <= radius) return true;
     const leftEar = pointInTriangle(
       x, y,
@@ -240,30 +290,234 @@ function catMask(size) {
     );
     return leftEar || rightEar;
   });
+  // глазницы и нос — внутренние вырезы
+  punchCircle(mask, cx - size * 0.16, cy - size * 0.02, size * 0.065);
+  punchCircle(mask, cx + size * 0.16, cy - size * 0.02, size * 0.065);
+  punchCircle(mask, cx, cy + size * 0.12, size * 0.028);
+  return mask;
 }
 
-/** Финальный кубок: чаша с ручками, ножка и широкое основание. */
+/** Финальный кубок: чаша, кольца-ручки с вырезами, ножка и основание. */
 function cupMask(size) {
   const cx = size / 2;
-  const rimTop = 0;
-  const rimBottom = size * 0.16;
-  const bowlBottom = size * 0.52;
+  const rimBottom = size * 0.18;
+  const bowlBottom = size * 0.55;
   return maskFromPredicate(size, (x, y) => {
     const dx = Math.abs(x - cx);
-    if (y >= rimTop && y <= rimBottom && dx <= size * 0.46) return true;   // ободок
+    if (y >= 0 && y <= rimBottom && dx <= size * 0.46) return true;          // ободок
     if (y > rimBottom && y <= bowlBottom) {
       const t = (y - rimBottom) / (bowlBottom - rimBottom);
-      const half = size * 0.46 - t * (size * 0.46 - size * 0.32);         // чаша
+      const half = size * 0.46 - t * (size * 0.46 - size * 0.32);           // чаша
       if (dx <= half) return true;
     }
-    // ручки по бокам чаши
-    if (y > size * 0.16 && y <= size * 0.44) {
-      if (x <= size * 0.08 || x >= size * 0.92) return true;
-    }
-    if (y > bowlBottom && y <= size * 0.68 && dx <= size * 0.10) return true; // ножка
-    if (y > size * 0.68 && y <= size * 0.94 && dx <= size * 0.42) return true; // основание
+    // ручки-кольца по бокам: внутри каждого кольца пустой вырез
+    const leftHandle = Math.hypot(x - (cx - size * 0.40), y - size * 0.30);
+    const rightHandle = Math.hypot(x - (cx + size * 0.40), y - size * 0.30);
+    const ringRadius = size * 0.10;
+    const ringBand = size * 0.045;
+    if (Math.abs(leftHandle - ringRadius) <= ringBand) return true;
+    if (Math.abs(rightHandle - ringRadius) <= ringBand) return true;
+    if (y > bowlBottom && y <= size * 0.70 && dx <= size * 0.10) return true; // ножка
+    if (y > size * 0.70 && y <= size * 0.94 && dx <= size * 0.42) return true; // основание
     return false;
   });
+}
+
+/** Замочная скважина: кольцо сверху, круглая дырка и трапеция-ножка снизу. */
+function keyholeMask(size) {
+  const cx = size / 2;
+  const cy = size * 0.32;
+  const radius = size * 0.30;
+  const hole = size * 0.12;
+  return maskFromPredicate(size, (x, y) => {
+    const inRing = Math.hypot(x - cx, y - cy) <= radius;
+    let inStem = false;
+    if (y >= cy && y <= size * 0.94) {
+      const t = (y - cy) / (size * 0.94 - cy);
+      const half = size * 0.10 + t * size * 0.13;
+      inStem = Math.abs(x - cx) <= half;
+    }
+    if (!inRing && !inStem) return false;
+    if (Math.hypot(x - cx, y - cy) <= hole) return false;          // круглый вырез
+    if (y > cy + hole * 0.10 && y <= size * 0.94) {
+      const t = (y - cy) / (size * 0.94 - cy);
+      const slotHalf = hole * 0.55 + t * hole * 0.50;              // прорезь вниз
+      if (Math.abs(x - cx) <= slotHalf) return false;
+    }
+    return true;
+  });
+}
+
+/** Бесконечность «∞»: два кольца с пустыми центрами. */
+function infinityMask(size) {
+  const cx = size / 2;
+  const cy = size / 2;
+  const offset = size * 0.21;
+  const radius = size * 0.23;
+  const band = size * 0.055;
+  return maskFromPredicate(size, (x, y) => {
+    const left = Math.hypot(x - (cx - offset), y - cy);
+    const right = Math.hypot(x - (cx + offset), y - cy);
+    return Math.abs(left - radius) <= band || Math.abs(right - radius) <= band;
+  });
+}
+
+/** Якорь: кольцо сверху, шток, поперечина и дуга с лапками. */
+function anchorMask(size) {
+  const cx = size / 2;
+  return maskFromPredicate(size, (x, y) => {
+    const dx = Math.abs(x - cx);
+    const ring = Math.hypot(x - cx, y - size * 0.13);
+    if (Math.abs(ring - size * 0.09) <= size * 0.035) return true;      // кольцо
+    if (y >= size * 0.17 && y <= size * 0.90 && dx <= size * 0.032) return true; // шток
+    if (y >= size * 0.30 && y <= size * 0.36 && dx <= size * 0.24) return true;  // поперечина
+    const arc = Math.hypot(x - cx, y - size * 0.62);
+    if (y >= size * 0.62 && Math.abs(arc - size * 0.30) <= size * 0.05) return true; // дуга
+    if (y > size * 0.64 && y <= size * 0.90) {
+      const t = (y - size * 0.64) / (size * 0.26);
+      const flukeX = size * (0.25 + 0.09 * t);
+      if (Math.abs(dx - flukeX) <= size * 0.045) return true;           // лапка
+    }
+    return false;
+  });
+}
+
+/** Корона: зубцы-лучи сверху, массивная лента и самоцветы-вырезы. */
+function crownMask(size, spikeCount = 5, jewels = 3) {
+  const cx = size / 2;
+  const tipTop = size * 0.08;
+  const bandTop = size * 0.56;
+  const bandBottom = size * 0.90;
+  const half = size * 0.47;
+  const span = size * 0.86;
+  const spacing = spikeCount > 1 ? span / (spikeCount - 1) : 0;
+  const first = cx - span / 2;
+  const mask = maskFromPredicate(size, (x, y) => {
+    const dx = Math.abs(x - cx);
+    if (y >= bandTop && y <= bandBottom && dx <= half) return true;
+    if (y > bandBottom && y <= size * 0.96 && dx <= half * 0.92) return true;
+    if (y >= tipTop && y < bandTop) {
+      const t = (y - tipTop) / (bandTop - tipTop);
+      for (let i = 0; i < spikeCount; i += 1) {
+        const sx = first + i * spacing;
+        const halfW = size * (0.030 + 0.030 * t);
+        if (Math.abs(x - sx) <= halfW) return true;
+      }
+    }
+    return false;
+  });
+  for (let i = 0; i < jewels; i += 1) {
+    const t = jewels === 1 ? 0.5 : i / (jewels - 1);
+    const jx = cx - size * 0.30 + t * size * 0.60;
+    punchCircle(mask, jx, size * 0.70, size * 0.032);
+  }
+  return mask;
+}
+
+/** Ракета: вытянутый корпус с обтекателем, плавниками и иллюминатором. */
+function rocketMask(size) {
+  const cx = size / 2;
+  const top = size * 0.04;
+  const bottom = size * 0.88;
+  const mask = maskFromPredicate(size, (x, y) => {
+    const dx = Math.abs(x - cx);
+    let body = false;
+    if (y >= top && y <= bottom) {
+      let half = size * 0.20;
+      if (y < size * 0.28) half = size * 0.20 * ((y - top) / (size * 0.24));
+      if (y > size * 0.72) {
+        half = size * 0.20 - ((y - size * 0.72) / (bottom - size * 0.72)) * size * 0.04;
+      }
+      body = dx <= half;
+    }
+    if (y > size * 0.62 && y <= bottom) {
+      const t = (y - size * 0.62) / (bottom - size * 0.62);
+      body = body || dx <= size * 0.20 + t * size * 0.16;      // плавники
+    }
+    return body;
+  });
+  // иллюминатор — круглый внутренний вырез
+  punchCircle(mask, cx, size * 0.36, size * 0.055);
+  return mask;
+}
+
+/** Песочные часы: две полые чаши с перемычкой-талией и крышками. */
+function hourglassMask(size) {
+  const cx = size / 2;
+  return maskFromPredicate(size, (x, y) => {
+    const t = Math.abs(y - size / 2) / (size / 2);       // 0 — талия, 1 — край
+    const outer = size * (0.10 + 0.34 * t);
+    const inner = Math.max(0, outer - size * 0.075);
+    const dx = Math.abs(x - cx);
+    if (y < size * 0.09 || y > size * 0.91) return dx <= outer;  // крышки
+    return dx <= outer && dx >= inner;                            // полые чаши
+  });
+}
+
+/** Спираль-лабиринт: концентрические кольца с радиальным переходом. */
+function spiralMask(size) {
+  const cx = size / 2;
+  const cy = size / 2;
+  const ring = Math.max(2, size * 0.085);
+  return maskFromPredicate(size, (x, y) => {
+    const dx = x - cx;
+    const dy = y - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > size * 0.46) return false;
+    if (dist < ring * 0.5) return true;                  // центр
+    const band = Math.floor((dist - ring * 0.5) / ring);
+    if (band % 2 !== 0) return false;                    // пустые кольцевые зазоры
+    let angle = Math.atan2(dy, dx);
+    if (angle < 0) angle += Math.PI * 2;
+    if (angle < 0.18 && dist > size * 0.16) return false; // переход-спираль
+    return true;
+  });
+}
+
+/** Щит: широкий верх, острый низ и крестовидный внутренний вырез. */
+function shieldMask(size) {
+  const widths = [
+    20, 24, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 24,
+    24, 23, 22, 21, 19, 17, 15, 13, 11, 9, 7, 5,
+  ].map((w) => (w / 25) * size);
+  const mask = maskFromWidths(widths);
+  const cx = size / 2;
+  const cy = size / 2;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const vertical = Math.abs(x + 0.5 - cx) <= size * 0.045
+        && y >= size * 0.26 && y <= size * 0.78;
+      const horizontal = Math.abs(y + 0.5 - cy) <= size * 0.05
+        && x >= size * 0.32 && x <= size * 0.68;
+      if (vertical || horizontal) mask[y][x] = 0;
+    }
+  }
+  return mask;
+}
+
+/** Алмаз: огранённый ромб с ромбовидным вырезом в центре. */
+function diamondMask(size) {
+  const cx = size / 2;
+  const cy = size / 2;
+  const hw = size * 0.46;
+  const hh = size * 0.47;
+  return maskFromPredicate(size, (x, y) => {
+    const dx = Math.abs(x - cx) / hw;
+    const dy = Math.abs(y - cy) / hh;
+    if (dx + dy > 1) return false;
+    return dx + dy >= 0.34;
+  });
+}
+
+/** Молния: зигзаг-многоугольник с двумя внутренними вырезами. */
+function lightningBossMask(size) {
+  const mask = maskFromPolygon(size, [
+    [0.62, 0.04], [0.24, 0.56], [0.46, 0.56],
+    [0.34, 0.96], [0.78, 0.40], [0.54, 0.40],
+  ]);
+  punchCircle(mask, size * 0.40, size * 0.32, size * 0.026);
+  punchCircle(mask, size * 0.56, size * 0.66, size * 0.026);
+  return mask;
 }
 
 /**
@@ -273,8 +527,8 @@ function cupMask(size) {
  * столкновение с другими змейками, пустые клетки вне силуэта не мешают.
  */
 const BASE_BOSS_MASKS = {
-  // БОСС №1 «Сердце» — 15x15, симметричное сердце с двумя долями и остриём.
-  1: [
+  // БОСС №1 «Сердце» — 15x17, симметричное сердце с двумя долями и остриём.
+  heart: [
     '..####...####..',
     '.######.######.',
     '###############',
@@ -291,8 +545,32 @@ const BASE_BOSS_MASKS = {
     '.......#.......',
     '...............',
   ],
-  // БОСС №2 «Бабочка» — 19x19: два широких симметричных крыла и тело по центру.
-  2: [
+  // БОСС №2 «Знак вопроса» — 13x21: вытянутый силуэт с внутренним просветом.
+  question: [
+    '.....###.....',
+    '...#######...',
+    '..#########..',
+    '..#########..',
+    '..#########..',
+    '..###...###..',
+    '..###...###..',
+    '.....#####...',
+    '....#####....',
+    '....####.....',
+    '.....###.....',
+    '.....###.....',
+    '.....###.....',
+    '.....###.....',
+    '.....###.....',
+    '....#####....',
+    '.....###.....',
+    '.............',
+    '....#####....',
+    '....#####....',
+    '.............',
+  ],
+  // БОСС №3 «Бабочка» — 19x19: два широких симметричных крыла и тело по центру.
+  butterfly: [
     '...................',
     '.........#.........',
     '........###........',
@@ -313,107 +591,141 @@ const BASE_BOSS_MASKS = {
     '.........#.........',
     '...................',
   ],
-  // БОСС №3 «Корона» — 23x23: пять зубцов сверху и массивное основание.
-  3: [
-    '.......................',
-    '.......................',
-    '.......................',
-    '.......................',
-    '..#...#....#....#...#..',
-    '.###.###..###..###.###.',
-    '.###.###..###..###.###.',
-    '.###.###..###..###.###.',
-    '.#####################.',
-    '.#####################.',
-    '.#####################.',
-    '.#####################.',
-    '#######################',
-    '#######################',
-    '#######################',
-    '#######################',
-    '.#####################.',
-    '..###################..',
-    '...#################...',
-    '...#################...',
-    '....###############....',
-    '.....#############.....',
-    '.......................',
+  // БОСС №4 «Череп» — 15x17: глазницы, нос и щель зубов — пустые клетки.
+  skull: [
+    '..###########..',
+    '.#############.',
+    '###############',
+    '###############',
+    '###...###...###',
+    '###...###...###',
+    '###...###...###',
+    '###############',
+    '######.#.######',
+    '###############',
+    '####.#####.####',
+    '####.#####.####',
+    '.#############.',
+    '..###########..',
+    '...#########...',
+    '....#######....',
+    '.....#####.....',
+  ],
+  // БОСС №14 «Восклицательный знак» — 7x21: вытянутый штрих и отдельная точка.
+  exclamation: [
+    '.#####.',
+    '.#####.',
+    '.#####.',
+    '..###..',
+    '..###..',
+    '..###..',
+    '..###..',
+    '..###..',
+    '..###..',
+    '..###..',
+    '..###..',
+    '..###..',
+    '..###..',
+    '.......',
+    '.......',
+    '..###..',
+    '..###..',
+    '..###..',
+    '.......',
+    '.......',
+    '.......',
   ],
 };
 
+/** Сердце с маленьким пустым вырезом в середине. */
+function heartMask() {
+  return punchCircle(maskFromRows(BASE_BOSS_MASKS.heart), 7.5, 8.5, 1.25);
+}
+
+/** Бабочка с круглыми вырезами на каждом крыле. */
+function butterflyMask() {
+  const mask = maskFromRows(BASE_BOSS_MASKS.butterfly);
+  punchCircle(mask, 4.5, 6.5, 1.35);
+  punchCircle(mask, 14.5, 6.5, 1.35);
+  return mask;
+}
+
 /**
- * Десять силуэтов боссов. Они чередуются на каждом 10-м уровне:
- * 10 — Сердце, 20 — Бабочка, ... 100 — Финальный кубок.
+ * Двадцать силуэтов боссов. Они идут строго по порядку на каждом 10-м уровне:
+ * 10 — Сердце, 20 — Знак вопроса, ... 200 — Гранд-корона. В бесконечном
+ * режиме список повторяется по кругу (210 — снова Сердце).
  */
 const BOSS_DEFS = [
-  { name: 'Сердце', mask: maskFromRows(BASE_BOSS_MASKS[1]) },
-  { name: 'Бабочка', mask: maskFromRows(BASE_BOSS_MASKS[2]) },
-  { name: 'Корона', mask: maskFromRows(BASE_BOSS_MASKS[3]) },
-  { name: 'Пятиконечная звезда', mask: starMask(23) },
-  {
-    name: 'Алмаз',
-    mask: maskFromWidths([
-      6, 10, 14, 18, 20, 22, 24, 24, 24, 24, 24, 24,
-      24, 24, 24, 22, 22, 20, 18, 16, 14, 12, 10, 8,
-    ]),
-  },
-  { name: 'Четырёхлистный клевер', mask: cloverMask(24) },
-  {
-    name: 'Щит',
-    mask: maskFromWidths([
-      20, 24, 24, 24, 24, 24, 24, 24, 24, 24, 22, 22,
-      20, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 1,
-    ]),
-  },
-  {
-    name: 'Песочные часы',
-    mask: maskFromWidths([
-      24, 24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4,
-      4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 24,
-    ]),
-  },
-  { name: 'Кошачья голова', mask: catMask(24) },
-  { name: 'Финальный кубок', mask: cupMask(24) },
+  { name: 'Сердце', mask: heartMask() },
+  { name: 'Знак вопроса', mask: maskFromRows(BASE_BOSS_MASKS.question) },
+  { name: 'Бабочка', mask: butterflyMask() },
+  { name: 'Череп', mask: maskFromRows(BASE_BOSS_MASKS.skull) },
+  { name: 'Замочная скважина', mask: keyholeMask(25) },
+  { name: 'Бесконечность', mask: infinityMask(25) },
+  { name: 'Якорь', mask: anchorMask(25) },
+  { name: 'Корона', mask: crownMask(25, 5, 3) },
+  { name: 'Пятиконечная звезда', mask: starBossMask(25) },
+  { name: 'Кубок', mask: cupMask(25) },
+  { name: 'Ракета', mask: rocketMask(25) },
+  { name: 'Четырёхлистный клевер', mask: cloverMask(25) },
+  { name: 'Песочные часы', mask: hourglassMask(25) },
+  { name: 'Восклицательный знак', mask: maskFromRows(BASE_BOSS_MASKS.exclamation) },
+  { name: 'Спираль', mask: spiralMask(25) },
+  { name: 'Щит', mask: shieldMask(25) },
+  { name: 'Кошачья голова', mask: catMask(25) },
+  { name: 'Алмаз', mask: diamondMask(25) },
+  { name: 'Молния', mask: lightningBossMask(25) },
+  { name: 'Гранд-корона', mask: crownMask(29, 7, 5) },
 ];
 
 /** Готовые числовые маски в порядке силуэтов. */
 const BOSS_MASKS = BOSS_DEFS.map((def) => def.mask);
 
-/** Номер силуэта для уровня: 10 → 1, 20 → 2, ... 100 → 10, 110 → 1 (по кругу). */
+/** Номер силуэта для уровня: 10 → 1, 20 → 2, ... 200 → 20, 210 → 1 (по кругу). */
 function bossIndexFor(levelNumber) {
   if (!Number.isFinite(levelNumber) || levelNumber < 10 || levelNumber % 10 !== 0) return 0;
   const cycle = Math.floor(levelNumber / 10);
   return ((cycle - 1) % BOSS_DEFS.length) + 1;
 }
 
-/** Увеличивает/уменьшает маску до нужного размера (для бесконечных боссов). */
-function scaleMaskTo(mask, size) {
-  const source = mask.length;
-  if (source === size) return mask;
-  const scaled = [];
-  for (let y = 0; y < size; y += 1) {
-    const row = [];
-    const sy = Math.min(source - 1, Math.floor((y * source) / size));
-    for (let x = 0; x < size; x += 1) {
-      const sx = Math.min(source - 1, Math.floor((x * source) / size));
-      row.push(mask[sy][sx]);
+/**
+ * Вписывает маску в квадрат size x size с сохранением пропорций.
+ * Вытянутые силуэты («?», «!», ракета) остаются вытянутыми: по бокам просто
+ * пустые клетки, поэтому змейки спавнятся только внутри самого силуэта.
+ */
+function scaleMaskToFit(mask, size) {
+  const sourceRows = mask.length;
+  const sourceCols = mask[0].length;
+  if (sourceRows === size && sourceCols === size) return mask;
+
+  const scale = Math.min(size / sourceRows, size / sourceCols);
+  const outRows = Math.max(3, Math.min(size, Math.round(sourceRows * scale)));
+  const outCols = Math.max(3, Math.min(size, Math.round(sourceCols * scale)));
+  const offsetY = Math.floor((size - outRows) / 2);
+  const offsetX = Math.floor((size - outCols) / 2);
+
+  const scaled = createGrid(size, size, 0);
+  for (let y = 0; y < outRows; y += 1) {
+    const sy = Math.min(sourceRows - 1, Math.floor((y * sourceRows) / outRows));
+    for (let x = 0; x < outCols; x += 1) {
+      const sx = Math.min(sourceCols - 1, Math.floor((x * sourceCols) / outCols));
+      scaled[offsetY + y][offsetX + x] = mask[sy][sx] === 1 ? 1 : 0;
     }
-    scaled.push(row);
   }
   return scaled;
 }
 
 /**
  * Маска силуэта босса: 1 — клетка силуэта, 0 — заблокирована для спавна.
- * Силуэт всегда растягивается до сетки уровня: 9x9 у первого босса,
- * 46x46 у финального кубка. Размер size не задан — берётся родной размер маски.
+ * Силуэт вписывается в сетку уровня с сохранением пропорций: у первого босса
+ * поле 8x8, у сотого — 44x44, у двухсотого — 48x48.
  */
 function buildBossMask(levelNumber, size) {
   const index = bossIndexFor(levelNumber);
   if (!index) return null;
   const mask = BOSS_MASKS[index - 1];
   const target = Math.max(3, Math.floor(Number(size) || mask.length));
-  return scaleMaskTo(mask, target);
+  return scaleMaskToFit(mask, target);
 }
 
 /** Сколько клеток в маске занято силуэтом (площадь поля босса). */
@@ -432,19 +744,25 @@ function countMaskCells(mask) {
 /* ---------- Формулы прогрессии ---------- */
 
 /**
- * Размер сетки уровня: 5x5 на старте, +1 клетка примерно каждые 2.4 уровня.
- * 10 → 9x9, 20 → 13x13, 30 → 17x17, 50 → 26x26, 75 → 36x36, 99–100 → 46x46.
+ * Размер сетки уровня.
+ * 1–100: 5x5 на старте, +1 клетка примерно каждые 2.6 уровня,
+ * на 100-м — 44x44. 101–200: 44x44…48x48 (по +1 клетке каждые 25 уровней).
+ * Бесконечный режим (201+) держится на 48x48.
  */
 function gridSizeFor(levelNumber) {
   const n = clampLevel(levelNumber);
-  const size = GRID_START + Math.floor(n * GRID_PER_LEVEL);
-  return Math.max(GRID_START, Math.min(GRID_MAX, size));
+  if (n <= 100) {
+    const size = GRID_START + Math.floor(n * GRID_PER_LEVEL);
+    return Math.max(GRID_START, Math.min(GRID_CAMPAIGN_MAX, size));
+  }
+  const grown = GRID_CAMPAIGN_MAX + Math.floor((n - 100) / GRID_TAIL_STEP);
+  return Math.max(GRID_START, Math.min(GRID_MAX, grown));
 }
 
 /**
  * Сколько змеек должно быть на поле заданной площади (в клетках).
  * Растёт чуть медленнее площади, поэтому змейки на больших полях длиннее:
- * 81 клетка → ~20 змеек, 676 → ~140, 1296 → ~245, 2116 → ~350.
+ * 81 клетка → ~20 змеек, 676 → ~140, 1936 → ~350, 2304 → ~410.
  */
 function targetWormsFor(cells) {
   const area = Math.max(MIN_WORM_LENGTH * 3, Number(cells) || 0);
@@ -452,7 +770,7 @@ function targetWormsFor(cells) {
 }
 
 
-/* ---------- Настройки 100 уровней кампании: имя, сетка, длина змеек ---------- */
+/* ---------- Настройки 200 уровней кампании: имя, сетка, длина змеек ---------- */
 
 /**
  * Размер сетки, длина и количество змеек задаются общей прогрессией
@@ -471,7 +789,7 @@ const LEVEL_CONFIG = [
   { name: 'Лабиринт', size: 10, minLen: 6, maxLen: 11 },
   { name: 'Тройной узел', size: 11, minLen: 6, maxLen: 11 },
   { name: 'Спираль', size: 11, minLen: 6, maxLen: 12 },
-  // 10 — БОСС №1 «Сердце» (15x15): спавн только внутри силуэта.
+  // 10 — БОСС №1 «Сердце» (8x8): спавн только внутри силуэта.
   // Механики босса №1: ледяные и парные змейки.
   {
     name: 'Сердце', size: 15, minLen: 3, maxLen: 5, targetWorms: 40,
@@ -487,10 +805,10 @@ const LEVEL_CONFIG = [
   { name: 'Хитрый клубок', size: 15, minLen: 9, maxLen: 16 },
   { name: 'Плотный узел', size: 15, minLen: 9, maxLen: 16 },
   { name: 'Змеиная сеть', size: 15, minLen: 10, maxLen: 16 },
-  // 20 — БОСС №2 «Бабочка» (19x19): два широких крыла и тело по центру.
+  // 20 — БОСС №2 «Знак вопроса» (12x12): вытянутый силуэт с просветом.
   // Механики босса №2: ледяные, парные, спящие змейки и 1 пара «Ключ + Замок».
   {
-    name: 'Бабочка', size: 19, minLen: 3, maxLen: 6, targetWorms: 62,
+    name: 'Знак вопроса', size: 12, minLen: 3, maxLen: 6, targetWorms: 62,
     fillMin: 0.93, fillMax: 0.96, fillCap: 0.97,
     attempts: 16, peelTries: 2, goodEnough: 0, isBoss: true,
   },
@@ -505,16 +823,16 @@ const LEVEL_CONFIG = [
   { name: 'Гигантский узел', size: 20, minLen: 3, maxLen: 9, targetWorms: 74, attempts: 16, peelTries: 2, goodEnough: 0 },
   { name: 'Плотный хаос', size: 20, minLen: 3, maxLen: 9, targetWorms: 78, attempts: 16, peelTries: 2, goodEnough: 0 },
   { name: 'Змеиный шторм', size: 21, minLen: 3, maxLen: 10, targetWorms: 81, attempts: 16, peelTries: 2, goodEnough: 0 },
-  // 30 — БОСС №3 «Корона» (23x23): максимальная плотность и все механики сразу
-  // (ледяные, парные, спящие змейки и 2 пары «Ключ + Замок»).
+  // 30 — БОСС №3 «Бабочка» (16x16): два широких крыла, вырезы на крыльях.
+  // Механики: ледяные, парные, спящие змейки и 2 пары «Ключ + Замок».
   {
-    name: 'Корона', size: 23, minLen: 3, maxLen: 6, targetWorms: 88,
+    name: 'Бабочка', size: 16, minLen: 3, maxLen: 6, targetWorms: 88,
     fillMin: 0.93, fillMax: 0.96, fillCap: 0.97,
     attempts: 16, peelTries: 2, goodEnough: 0, isBoss: true,
   },
 ];
 
-/* ---------- 31–100: плавный выход на пиковую сложность ---------- */
+/* ---------- 31–200: плавный выход на пиковую сложность ---------- */
 
 const RAMP_NAMES = [
   'Змеиный прилив',
@@ -531,7 +849,7 @@ const RAMP_NAMES = [
 
 /**
  * Количество змеек на уровне считается по площади поля:
- * 31 → ~60, 50 → ~135, 75 → ~245, 99–100 → ~350.
+ * 31 → ~60, 50 → ~135, 100 → ~350, 200 → ~410.
  * В бесконечном режиме держится на пике.
  */
 function rampTargetWorms(levelNumber) {
@@ -545,7 +863,7 @@ function rampNameFor(levelNumber) {
   return RAMP_NAMES[index];
 }
 
-/** Обычный уровень 31–100: сетка по общей формуле прогрессии (23 → 46 клеток). */
+/** Обычный уровень 31–200: сетка по общей формуле прогрессии (17 → 48 клеток). */
 function rampConfigFor(levelNumber) {
   return {
     name: rampNameFor(levelNumber),
@@ -562,27 +880,30 @@ function rampConfigFor(levelNumber) {
   };
 }
 
-/** Босс-уровень: силуэт чередуется по кругу, сетка совпадает с маской. */
+/** Босс-уровень: силуэт по порядку, сетка совпадает с сеткой уровня. */
 function bossConfigFor(levelNumber) {
   const def = BOSS_DEFS[bossIndexFor(levelNumber) - 1] || BOSS_DEFS[0];
-  const endless = levelNumber > TOTAL_LEVELS;
+  const size = gridSizeFor(levelNumber);
+  const mask = buildBossMask(levelNumber, size);
+  // змейки считаются только по клеткам силуэта: поля-фона у босса нет
+  const playable = mask ? countMaskCells(mask) : size * size;
   return {
     name: def.name,
-    size: endless ? GRID_MAX : def.mask.length,
+    size,
     minLen: 3,
     maxLen: 10,
-    targetWorms: rampTargetWorms(levelNumber),
+    targetWorms: targetWormsFor(playable * 0.92),
     fillMin: 0.93,
     fillMax: 0.96,
     fillCap: 0.97,
-    attempts: 8,
-    peelTries: 1,
+    attempts: 12,
+    peelTries: 2,
     goodEnough: 0,
     isBoss: true,
   };
 }
 
-/** Уровень бесконечного режима (101+): новые клубки на основе номера уровня. */
+/** Уровень бесконечного режима (201+): новые клубки на основе номера уровня. */
 function endlessConfigFor(levelNumber) {
   if (levelNumber % 10 === 0) return bossConfigFor(levelNumber);
   return {
@@ -600,7 +921,7 @@ function endlessConfigFor(levelNumber) {
   };
 }
 
-// 31–100: добавляем уровни в общий список. Каждый 10-й — босс с силуэтом.
+// 31–200: добавляем уровни в общий список. Каждый 10-й — босс с силуэтом.
 for (let levelNumber = 31; levelNumber <= TOTAL_LEVELS; levelNumber += 1) {
   LEVEL_CONFIG.push(
     levelNumber % 10 === 0
@@ -613,7 +934,7 @@ for (let levelNumber = 31; levelNumber <= TOTAL_LEVELS; levelNumber += 1) {
 
 // Сетка, число змеек и длина змеек берутся из общих формул от номера уровня,
 // поэтому таблица кампании не расходится с генератором: 5x5 на старте,
-// 46x46 на финале, змеек от 7 до ~350.
+// 44x44 на 100-м, 48x48 на 200-м, змеек от 7 до ~410.
 for (let i = 0; i < LEVEL_CONFIG.length; i += 1) {
   const config = LEVEL_CONFIG[i];
   const levelNumber = i + 1;
@@ -649,7 +970,7 @@ export const LEVEL_SHAPES = LEVEL_CONFIG.map((config, index) => ({
   size: config.size,
 }));
 
-/** Название уровня по номеру (1 — «Разминка», 100 — «Финальный кубок»). */
+/** Название уровня по номеру (1 — «Разминка», 100 — «Кубок», 200 — «Гранд-корона»). */
 export function getShapeName(levelNumber) {
   const level = clampLevel(levelNumber);
   if (level <= TOTAL_LEVELS) return LEVEL_CONFIG[level - 1].name;
@@ -664,7 +985,7 @@ function clampLevel(value) {
 
 /**
  * Конфигурация для любого номера уровня:
- * 1–100 — таблица кампании, 101+ — бесконечная генерация по номеру.
+ * 1–200 — таблица кампании, 201+ — бесконечная генерация по номеру.
  */
 function configForLevel(levelNumber) {
   if (levelNumber <= TOTAL_LEVELS) return LEVEL_CONFIG[levelNumber - 1];
@@ -1215,7 +1536,7 @@ function assignColors(worms, cols, rows) {
  * Сколько пар положено уровню. До 6-го уровня пар нет:
  * 6–10 — 1 пара, 11–20 — 2 пары, 21–25 — 3 пары, 26–30 — 4 пары,
  * 31–49 — 3–5 пар (число чередуется по номеру уровня),
- * с 50-го — 8–10 пар (на больших полях змеек хватает).
+ * 50–100 — 8–10 пар, 101+ — 10–12 пар.
  */
 function pairGoalFor(levelNumber, mechanics) {
   // «Уровень дня»/«Пробный уровень» задают число пар напрямую (mechanics.pairs)
@@ -1227,6 +1548,7 @@ function pairGoalFor(levelNumber, mechanics) {
   if (levelNumber <= 20) return 2;
   if (levelNumber <= 25) return 3;
   if (levelNumber <= 30) return 4;
+  if (levelNumber > 100) return 10 + (levelNumber % 3);   // 101+: 10–12
   if (levelNumber >= BIG_OBSTACLE_LEVEL) {
     const size = gridSizeFor(levelNumber);
     if (size >= 41) return 10;
@@ -1331,7 +1653,8 @@ function countPairs(level) {
 /**
  * Сколько ледяных змеек положено уровню:
  * 5–9 — 2–3 штуки, 10–19 — 4–6, 20–30 — 7–10, 31–49 — 9–12,
- * 50–59 — 14–19, 60+ — 18–25. До 5-го уровня льда нет.
+ * 50–100 — 14–25, 101+ — 25–30.
+ * До 5-го уровня льда нет.
  * Число внутри диапазона выбирается детерминированно (от номера уровня).
  */
 function frozenGoalFor(levelNumber, mechanics) {
@@ -1342,6 +1665,7 @@ function frozenGoalFor(levelNumber, mechanics) {
   if (levelNumber <= 9) return 2 + (levelNumber % 2);      // 2–3
   if (levelNumber <= 19) return 4 + (levelNumber % 3);      // 4–6
   if (levelNumber <= 30) return 7 + (levelNumber % 4);      // 7–10
+  if (levelNumber > 100) return 25 + (levelNumber % 6); // 101+: 25–30
   if (levelNumber >= BIG_OBSTACLE_LEVEL) {
     const size = gridSizeFor(levelNumber);
     if (size >= 36) return 18 + (levelNumber % 8);          // 18–25
@@ -1495,7 +1819,7 @@ function boostSleepColor(worms, levelNumber, cols, rows, mechanics) {
 /**
  * Сколько спящих змеек положено уровню:
  * 10–19 — 2–3 штуки, 20–29 — 4–6 штук, 30–49 — 5–8 штук,
- * с 50-го — 15 штук (змеек на поле много, «Zzz» успевают сгореть).
+ * 50–100 — 15 штук, 101+ — 18 штук.
  * До 10-го уровня спящих нет.
  * На боссе №1 (10) сон отключён: по задумке там только лёд и пары.
  * Число внутри диапазона выбирается детерминированно (от номера уровня).
@@ -1508,7 +1832,8 @@ function sleepGoalFor(levelNumber, mechanics) {
   if (levelNumber === 10) return 0;
   if (levelNumber <= 19) return 2 + (levelNumber % 2);   // 2–3
   if (levelNumber <= 29) return 4 + (levelNumber % 3);   // 4–6
-  if (levelNumber >= BIG_OBSTACLE_LEVEL) return 15;      // 50+: 15 спящих
+  if (levelNumber > 100) return 18;                      // 101+: 18 спящих
+  if (levelNumber >= BIG_OBSTACLE_LEVEL) return 15;      // 50–100: 15 спящих
   return 5 + (levelNumber % 4);                          // 30–49: 5–8
 }
 
@@ -1594,15 +1919,15 @@ function assignSleep(worms, levelNumber, mechanics) {
 /* ---------- «Ключ и Замок»: пара связанных змеек ---------- */
 
 /**
- * Цвета пар «Ключ + Замок»: золотая, малиновая, мятная и оранжевая.
+ * Цвета пар «Ключ + Замок»: золотая, малиновая, мятная, оранжевая и голубая.
  * Цвет общий для ключа и замка, поэтому на поле связку видно сразу.
- * На больших уровнях пар до четырёх — у каждой свой цвет.
+ * На больших уровнях пар до пяти — у каждой свой цвет.
  */
-export const KEY_LOCK_COLORS = ['#ffd700', '#ff4dff', '#66ffcc', '#ff8a3d'];
+export const KEY_LOCK_COLORS = ['#ffd700', '#ff4dff', '#66ffcc', '#ff8a3d', '#66a3ff'];
 
 /**
  * Сколько пар «Ключ + Замок» положено уровню:
- * 15–22 — 1, 23–30 — 2, 31–49 — 2–3, с 50-го — 4 (четыре разных цвета).
+ * 15–22 — 1, 23–30 — 2, 31–49 — 2–3, 50–100 — 4, 101+ — 4–5.
  */
 function keyLockGoalFor(levelNumber, mechanics) {
   if (mechanics && typeof mechanics.keys === 'number') {
@@ -1611,6 +1936,7 @@ function keyLockGoalFor(levelNumber, mechanics) {
   if (levelNumber < 15) return 0;
   if (levelNumber <= 22) return 1;
   if (levelNumber <= 30) return 2;
+  if (levelNumber > 100) return 4 + (levelNumber % 2);  // 101+: 4–5 пар
   if (levelNumber >= BIG_OBSTACLE_LEVEL) return 4;
   return 2 + (levelNumber % 2);   // 31–49: 2–3 пары
 }
@@ -1944,7 +2270,7 @@ function dailyConfigFor(seed) {
 /** Собирает один сложный уровень по seed и проверяет, что в нём есть все механики. */
 function buildSpecialLevel(seed, isPractice) {
   const config = dailyConfigFor(seed);
-  config.name = isPractice ? 'Пробный уровень' : 'Уровень дня';
+  config.name = isPractice ? 'Тренировка' : 'Уровень дня';
   // псевдо-номер: включает полную палитру и сон до 3 ходов (как на 20+ уровнях)
   const levelNumber = 25;
   const mechanics = config.mechanics;

@@ -74,9 +74,9 @@
           <span class="pause-card__text">Нажми ▶, чтобы продолжить</span>
           <button id="btn-resume" type="button" class="pause-btn pause-btn--main">Продолжить</button>
 
-          <!-- быстрый выбор любого уровня кампании: кнопки 1–100 создаёт js/main.js -->
+          <!-- экран выбора уровней: открытые кнопки создаёт js/main.js -->
           <div class="pause-levels">
-            <span class="pause-levels__cap">Выбор уровня</span>
+            <span class="pause-levels__cap">Уровни</span>
             <div id="pause-levels" class="pause-levels__grid" role="group" aria-label="Выбор уровня"></div>
           </div>
         </div>
@@ -96,14 +96,26 @@
     <button id="booster-hint" type="button" class="booster" data-booster="hint">
       <svg class="booster__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hint"/></svg>
       <span class="booster__name">Подсказка</span>
+      <span class="booster__status" hidden>
+        <span class="booster__timer" aria-hidden="true"></span>
+        <span class="booster__regen" hidden></span>
+      </span>
     </button>
     <button id="booster-net" type="button" class="booster" data-booster="net">
       <svg class="booster__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-net"/></svg>
       <span class="booster__name">Сачок</span>
+      <span class="booster__status" hidden>
+        <span class="booster__timer" aria-hidden="true"></span>
+        <span class="booster__regen" hidden></span>
+      </span>
     </button>
     <button id="booster-flip" type="button" class="booster" data-booster="flip">
       <svg class="booster__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-flip"/></svg>
       <span class="booster__name">Разворот</span>
+      <span class="booster__status" hidden>
+        <span class="booster__timer" aria-hidden="true"></span>
+        <span class="booster__regen" hidden></span>
+      </span>
     </button>
   </footer>
 
@@ -180,9 +192,27 @@
         <span id="win-boss-label" class="win-emblem__boss" hidden>Босс повержен!</span>
       </div>
 
+      <!-- Результат уровня: название, время и мини-топ лучших времён -->
+      <section id="win-stats" class="win-stats" aria-label="Результат уровня">
+        <div class="win-stats__head">
+          <span id="win-level-title" class="win-stats__title">Уровень 1</span>
+          <span id="win-level-shape" class="win-stats__shape" hidden></span>
+        </div>
+        <div class="win-stats__time-row">
+          <span class="win-stats__time-cap">Ваше время</span>
+          <strong id="win-time-value" class="win-stats__time-value">00:00.0</strong>
+          <span id="win-record-badge" class="win-stats__record" hidden>Новый рекорд!</span>
+        </div>
+        <div class="win-top">
+          <span class="win-top__cap">Лучшее время</span>
+          <ol id="win-top-list" class="win-top__list"></ol>
+        </div>
+      </section>
+
       <div class="win-actions">
         <div id="win-toast" class="win-toast" role="status" aria-live="polite" hidden></div>
         <button id="btn-win-continue" type="button" class="win-btn win-btn--gold">Продолжить</button>
+        <button id="btn-win-back" type="button" class="win-btn win-btn--ghost" hidden>Вернуться к уровню</button>
         <button id="btn-win-leaderboard" type="button" class="win-btn win-btn--blue">Таблица лидеров</button>
       </div>
     </div>
@@ -237,7 +267,12 @@
 
       <div class="daily-actions">
         <button id="btn-daily-play" type="button" class="daily-btn daily-btn--gold">Играть уровень дня</button>
-        <button id="btn-daily-practice" type="button" class="daily-btn daily-btn--blue">Пробный сложный уровень</button>
+        <button id="btn-daily-practice" type="button" class="daily-btn daily-btn--blue daily-btn--stack"
+                title="Случайный сложный уровень без награды"
+                aria-label="Тренировка. Случайный сложный уровень без награды">
+          <span class="daily-btn__title">Тренировка</span>
+          <span class="daily-btn__sub">Случайный сложный уровень без награды</span>
+        </button>
         <button id="btn-daily-exit" type="button" class="daily-btn daily-btn--ghost" hidden>Вернуться к обычным уровням</button>
       </div>
     </div>

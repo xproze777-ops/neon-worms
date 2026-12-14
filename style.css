@@ -594,7 +594,7 @@ body {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   gap: 5px;
-  /* 100 уровней — 17 компактных рядов: сетка прокручивается пальцем */
+  /* 200 уровней — 34 компактных ряда: сетка прокручивается пальцем */
   max-height: min(30vh, 200px);
   overflow-y: auto;
   padding-right: 2px;
@@ -618,6 +618,7 @@ body {
 }
 
 .pause-level-btn {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -659,7 +660,27 @@ body {
   box-shadow: 0 0 12px rgba(69, 224, 255, 0.45), inset 0 0 8px rgba(69, 224, 255, 0.18);
 }
 
-/* ---------- Кнопки босс-уровней (10, 20, ... 100) ---------- */
+/* пройденные уровни: спокойная зелёно-бирюзовая рамка с маленькой галочкой */
+.pause-level-btn.is-cleared {
+  border-color: rgba(64, 214, 166, 0.5);
+  color: #a9f0d6;
+  background: linear-gradient(180deg, rgba(26, 58, 56, 0.9), rgba(20, 33, 41, 0.95));
+  box-shadow: inset 0 0 8px rgba(64, 214, 166, 0.14);
+}
+
+.pause-level-btn.is-cleared::before {
+  content: "✓";
+  position: absolute;
+  top: 1px;
+  left: 3px;
+  font-size: 7px;
+  line-height: 1;
+  color: rgba(64, 214, 166, 0.9);
+  text-shadow: none;
+  pointer-events: none;
+}
+
+/* ---------- Кнопки босс-уровней (10, 20, ... 200 и дальше) ---------- */
 
 .pause-level-btn.is-boss {
   position: relative;
@@ -691,6 +712,31 @@ body {
     0 0 14px rgba(255, 215, 0, 0.6),
     0 0 22px rgba(160, 107, 255, 0.4),
     inset 0 0 10px rgba(255, 215, 0, 0.25);
+}
+
+/* ---------- Закрытые уровни (после maxUnlockedLevel) ---------- */
+
+.pause-level-btn.is-locked,
+.pause-level-btn:disabled {
+  border-color: rgba(120, 150, 200, 0.12);
+  color: rgba(139, 152, 179, 0.62);
+  background: linear-gradient(180deg, rgba(30, 35, 46, 0.92), rgba(20, 24, 32, 0.92));
+  box-shadow: none;
+  font-size: 9.5px;
+  font-weight: 600;
+  text-shadow: none;
+  cursor: default;
+  opacity: 0.6;
+  filter: grayscale(0.5);
+}
+
+/* у закрытого босс-уровня не показываем корону — вместо неё замок в номере */
+.pause-level-btn.is-boss.is-locked::after {
+  content: "";
+}
+
+.pause-level-btn:disabled:active {
+  transform: none;
 }
 
 /* ---------- Нижняя панель: бустеры ---------- */
@@ -749,6 +795,68 @@ body {
   white-space: nowrap;
 }
 
+/* строка «таймер до заряда + пополнение за рекламу» */
+.booster__status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 13px;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.booster__status[hidden],
+.booster__regen[hidden] {
+  display: none;
+}
+
+.booster__timer {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: rgba(207, 224, 255, 0.82);
+}
+
+.booster__regen {
+  display: inline-block;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffe89a, #ffb62b);
+  color: #221807;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 0 8px rgba(255, 196, 64, 0.5);
+}
+
+/* 0 зарядов: яркая метка «+2 🎬» и мягкое пульсирование */
+.booster.is-empty .booster__regen {
+  background: linear-gradient(180deg, #8bffd9, #12d39b);
+  color: #05231a;
+  box-shadow: 0 0 12px rgba(18, 211, 155, 0.75);
+  animation: booster-regen-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes booster-regen-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 8px rgba(18, 211, 155, 0.55);
+  }
+  50% {
+    transform: scale(1.08);
+    box-shadow: 0 0 16px rgba(18, 211, 155, 0.95);
+  }
+}
+
+/* пока показывается реклама за пополнение */
+.booster.is-loading {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
 .booster[data-booster="hint"] {
   --booster-color: #ffd166;
   --booster-glow: rgba(255, 209, 102, 0.5);
@@ -799,6 +907,12 @@ body {
   pointer-events: none;
 }
 
+/* 1 заряд из 2: бейдж становится тёплым, чтобы состояние читалось сразу */
+.booster.is-low .booster__badge {
+  background: linear-gradient(180deg, #ffe89a, #ffb62b);
+  color: #221807;
+}
+
 /* режим выбора цели включён */
 .booster.is-active {
   border-color: var(--booster-color, var(--neon));
@@ -819,24 +933,31 @@ body {
   }
 }
 
-/* заряды закончились — кнопка визуально неактивна (готова под рекламу) */
+/* заряды закончились — кнопка приглушена, но остаётся нажимаемой (реклама) */
 .booster.is-empty {
   color: rgba(139, 152, 179, 0.8);
-  border-color: rgba(120, 150, 200, 0.1);
+  border-color: rgba(120, 150, 200, 0.14);
   background: rgba(255, 255, 255, 0.02);
   box-shadow: none;
-  filter: grayscale(0.85);
 }
 
-.booster.is-empty .booster__icon {
-  opacity: 0.5;
-  filter: none;
+.booster.is-empty .booster__icon,
+.booster.is-empty .booster__name,
+.booster.is-empty .booster__timer {
+  opacity: 0.55;
+  filter: grayscale(0.85);
 }
 
 .booster.is-empty .booster__badge {
   background: rgba(139, 152, 179, 0.85);
   color: #10151d;
   box-shadow: none;
+}
+
+/* отсчёт до заряда остаётся читаемым даже у пустой кнопки */
+.booster.is-empty .booster__timer {
+  opacity: 0.9;
+  filter: none;
 }
 
 /* подсказка над нижней панелью */
@@ -973,6 +1094,173 @@ body {
   display: none;
 }
 
+/* ---------- Результат уровня на экране победы ---------- */
+
+.win-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(84vw, 330px);
+  padding: 10px 12px 8px;
+  border-radius: 16px;
+  background: rgba(16, 22, 34, 0.8);
+  border: 1px solid rgba(69, 224, 255, 0.28);
+  box-shadow:
+    0 0 18px rgba(69, 224, 255, 0.14),
+    0 10px 22px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.win-stats__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  text-align: center;
+}
+
+.win-stats__title {
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #eaf4ff;
+}
+
+.win-stats__shape {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #8b98b3;
+}
+
+.win-stats__shape[hidden] {
+  display: none;
+}
+
+.win-stats__time-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.win-stats__time-cap {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8b98b3;
+}
+
+.win-stats__time-value {
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1.1;
+  color: #45e0ff;
+  text-shadow: 0 0 12px rgba(69, 224, 255, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+
+/* золотой бейдж личного рекорда */
+.win-stats__record {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #3a2400;
+  background: linear-gradient(180deg, #fff1a8 0%, #ffd23f 55%, #ffb413 100%);
+  border: 1px solid rgba(255, 236, 150, 0.9);
+  box-shadow: 0 0 12px rgba(255, 202, 60, 0.5);
+  animation: win-record-pulse 1.6s ease-in-out infinite;
+}
+
+.win-stats__record[hidden] {
+  display: none;
+}
+
+@keyframes win-record-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 8px rgba(255, 202, 60, 0.4);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(255, 202, 60, 0.85);
+  }
+}
+
+.win-top {
+  padding-top: 6px;
+  border-top: 1px solid rgba(69, 224, 255, 0.16);
+}
+
+.win-top__cap {
+  display: block;
+  margin-bottom: 3px;
+  text-align: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #8b98b3;
+}
+
+.win-top__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.win-top__row {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #c7d5ea;
+}
+
+/* строка игрока — яркий неоновый акцент */
+.win-top__row.is-me {
+  background: rgba(69, 224, 255, 0.14);
+  border-color: rgba(69, 224, 255, 0.42);
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(69, 224, 255, 0.22);
+}
+
+.win-top__rank {
+  font-weight: 900;
+  text-align: center;
+  color: #8b98b3;
+}
+
+.win-top__row.is-me .win-top__rank {
+  color: #45e0ff;
+}
+
+.win-top__name {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.win-top__time {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 @keyframes win-float {
   0%,
   100% {
@@ -1031,6 +1319,25 @@ body {
     inset 0 -8px 14px rgba(0, 62, 110, 0.38),
     0 7px 0 #075b8e,
     0 14px 22px rgba(0, 0, 0, 0.45);
+}
+
+/* второстепенная кнопка возврата (например, из «Тренировки» к обычному уровню) */
+.win-btn--ghost {
+  min-height: 46px;
+  margin-top: -6px;
+  font-size: clamp(14px, 4.4vw, 17px);
+  color: #d7e6ff;
+  background: rgba(20, 27, 40, 0.55);
+  border: 1px solid rgba(160, 190, 255, 0.35);
+  -webkit-text-stroke: 0;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 14px 22px rgba(0, 0, 0, 0.3);
+}
+
+.win-btn[hidden] {
+  display: none;
 }
 
 .win-btn:active {
@@ -1098,6 +1405,10 @@ body {
   .win-emblem {
     animation: none;
   }
+
+  .win-stats__record {
+    animation: none;
+  }
 }
 
 /* ---------- Адаптация под низкие экраны ---------- */
@@ -1137,6 +1448,17 @@ body {
     right: -5px;
   }
 
+  .booster__status {
+    font-size: 8px;
+    gap: 3px;
+    min-height: 11px;
+  }
+
+  .booster__regen {
+    font-size: 8px;
+    padding: 1px 4px;
+  }
+
   .booster-toast {
     font-size: 11px;
     padding: 8px 14px;
@@ -1172,6 +1494,26 @@ body {
     gap: 12px;
     margin-bottom: 0;
     width: min(78vw, 300px);
+  }
+
+  /* панель результата на низких экранах — компактнее */
+  .win-stats {
+    gap: 4px;
+    width: min(80vw, 300px);
+    padding: 8px 10px 6px;
+  }
+
+  .win-stats__time-value {
+    font-size: 17px;
+  }
+
+  .win-top__row {
+    padding: 2px 5px;
+    font-size: 10.5px;
+  }
+
+  .win-top__cap {
+    margin-bottom: 2px;
   }
 
   .win-btn {
@@ -1600,7 +1942,7 @@ body {
    «ИСПЫТАНИЕ ДНЯ» (кнопка-кубок, бейдж режима, модальное окно)
    ============================================================ */
 
-/* бейдж режима в верхней панели: «УРОВЕНЬ ДНЯ» / «ПРОБНЫЙ УРОВЕНЬ» */
+/* бейдж режима в верхней панели: «УРОВЕНЬ ДНЯ» / «ТРЕНИРОВКА» */
 .mode-badge {
   display: inline-flex;
   align-items: center;
@@ -1918,6 +2260,31 @@ body {
   background: linear-gradient(135deg, rgba(69, 224, 255, 0.25), rgba(160, 107, 255, 0.35));
   border-color: rgba(69, 224, 255, 0.55);
   box-shadow: 0 0 16px rgba(69, 224, 255, 0.22);
+}
+
+/* «Тренировка»: крупная подпись + мелкая строка-пояснение */
+.daily-btn--stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.daily-btn__title {
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.daily-btn__sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  opacity: 0.82;
 }
 
 .daily-btn--ghost {

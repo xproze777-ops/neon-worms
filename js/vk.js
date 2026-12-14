@@ -5,18 +5,27 @@
  *   initVK()          — инициализация моста (true / false)
  *   saveProgress(level) — сохранить достигнутый уровень (VK Storage + localStorage)
  *   loadProgress()    — загрузить уровень (localStorage, затем VK Storage)
+ *   saveMaxUnlockedLevel(level) — сохранить максимальный открытый уровень
+ *   loadMaxUnlockedLevel() — загрузить максимальный открытый уровень (0 — нет сохранения)
  *   resetProgress()   — очистить прогресс и записать 1-й уровень (утилита, в UI не используется)
  *   loadDailyDate()   — дата последнего пройденного «Уровня дня» (YYYYMMDD)
  *   saveDailyDate(seed) — сохранить дату «Уровня дня» (localStorage + VK Storage)
+ *   loadBestTimes()   — личные рекорды времени по уровням (localStorage, затем VK Storage)
+ *   saveBestTime(level, seconds) — сохранить рекорд уровня (только если он лучше)
  *   showLeaderBoard(level) — открыть таблицу лидеров ВКонтакте, передав уровень как счёт
  *   loadSkinsProgress() — загрузить прогресс скинов (localStorage, затем VK Storage)
  *   loadSkinsProgressRemote() — загрузить прогресс скинов только из VK Storage
  *   saveSkinsProgress(state) — сохранить прогресс скинов (localStorage + VK Storage)
  *   showRewardedAd()  — показать Rewarded-рекламу (VKWebAppShowNativeAds, ad_format: 'reward')
+ *   loadBoosters()    — заряды бустеров и таймеры восстановления (localStorage, затем VK Storage)
+ *   loadBoostersRemote() — заряды бустеров только из VK Storage (объединение между устройствами)
+ *   saveBoosters(payload) — сохранить заряды бустеров (localStorage + VK Storage)
  */
 
 const LOCAL_KEY = 'gusw_progress';
 const VK_STORAGE_KEY = 'gusw_progress';
+const LOCAL_MAX_KEY = 'gusw_max_level';
+const VK_MAX_KEY = 'gusw_max_level';
 const LOCAL_SKINS_KEY = 'gusw_skins';
 const VK_SKINS_KEY = 'gusw_skins';
 const DEFAULT_LEVEL = 1;
@@ -208,12 +217,16 @@ export async function showLeaderBoard(level) {
 export async function resetProgress(level = DEFAULT_LEVEL) {
   try {
     window.localStorage.removeItem(LOCAL_KEY);
+    window.localStorage.removeItem(LOCAL_MAX_KEY);
   } catch (error) {
     console.warn('[vk] не удалось очистить localStorage:', error);
   }
 
   // запись значения по умолчанию перекрывает старый прогресс и в VK Storage
-  return saveProgress(normalizeLevel(level));
+  const value = normalizeLevel(level);
+  const savedLevel = await saveProgress(value);
+  const savedMax = await saveMaxUnlockedLevel(value);
+  return savedLevel || savedMax;
 }
 
 /**
@@ -241,6 +254,82 @@ export async function loadProgress() {
   }
 
   return DEFAULT_LEVEL;
+}
+
+/* ---------- Максимальный открытый уровень ---------- */
+
+/** Приводит сохранённый максимум к целому ≥ 1 (0 — сохранения нет). */
+function normalizeMaxLevel(value) {
+  const n = Math.floor(Number(value));
+  return Number.isFinite(n) && n >= DEFAULT_LEVEL ? n : 0;
+}
+
+function readLocalMax() {
+  try {
+    return normalizeMaxLevel(window.localStorage.getItem(LOCAL_MAX_KEY));
+  } catch (error) {
+    console.warn('[vk] не удалось прочитать максимум уровней:', error);
+    return 0;
+  }
+}
+
+/**
+ * Максимальный открытый уровень (только растёт при победах).
+ * Сначала localStorage, если пусто — VK Storage.
+ * @returns {Promise<number>} 0 — сохранения ещё нет (js/main.js сам подставит текущий уровень)
+ */
+export async function loadMaxUnlockedLevel() {
+  const local = readLocalMax();
+  if (local > 0) return local;
+
+  const bridge = bridgeRef || getBridge();
+  if (!bridge) return 0;
+
+  const response = await withTimeout(
+    bridge.send('VKWebAppStorageGet', { keys: [VK_MAX_KEY] }),
+    STORAGE_TIMEOUT,
+    null
+  );
+  if (!response || !Array.isArray(response.keys)) return 0;
+  const item = response.keys.find((entry) => entry && entry.key === VK_MAX_KEY);
+  const remote = normalizeMaxLevel(item ? item.value : '');
+  if (remote > 0) {
+    try {
+      window.localStorage.setItem(LOCAL_MAX_KEY, String(remote));
+    } catch (error) {
+      console.warn('[vk] не удалось кэшировать максимум уровней:', error);
+    }
+    return remote;
+  }
+  return 0;
+}
+
+/**
+ * Сохраняет максимальный открытый уровень: localStorage + VK Storage.
+ * @param {number} level
+ * @returns {Promise<boolean>} удалось ли сохранить хотя бы в одно хранилище
+ */
+export async function saveMaxUnlockedLevel(level) {
+  const value = normalizeLevel(level);
+  let localOk = false;
+  try {
+    window.localStorage.setItem(LOCAL_MAX_KEY, String(value));
+    localOk = true;
+  } catch (error) {
+    console.warn('[vk] не удалось сохранить максимум уровней:', error);
+  }
+
+  const bridge = bridgeRef || getBridge();
+  if (!bridge) return localOk;
+
+  const response = await withTimeout(
+    bridge.send('VKWebAppStorageSet', { key: VK_MAX_KEY, value: String(value) }),
+    STORAGE_TIMEOUT,
+    null
+  );
+  const remoteOk = !!response && response.result !== false;
+  if (!remoteOk) console.warn('[vk] сохранение максимума уровней в VK Storage не удалось');
+  return localOk || remoteOk;
 }
 
 /* ---------- «Уровень дня»: дата последнего пройденного испытания ---------- */
@@ -319,6 +408,110 @@ export async function saveDailyDate(dateSeed) {
   );
   const remoteOk = !!response && response.result !== false;
   if (!remoteOk) console.warn('[vk] сохранение даты «Уровня дня» в VK Storage не удалось');
+  return localOk || remoteOk;
+}
+
+/* ---------- Личные рекорды времени по уровням ---------- */
+
+const LOCAL_BEST_TIMES_KEY = 'gusw_best_times';
+const VK_BEST_TIMES_KEY = 'gusw_best_times';
+const MAX_BEST_TIME = 86400;   // сутки: защита от мусора в сохранении
+
+/**
+ * Приводит объект рекордов к виду { "1": 12.3, "2": 45.6 }.
+ * Ключ — номер уровня, значение — секунды с точностью до 0.1.
+ */
+function normalizeBestTimes(value) {
+  const result = {};
+  if (!value || typeof value !== 'object') return result;
+  const keys = Object.keys(value);
+  for (let i = 0; i < keys.length; i += 1) {
+    const level = Math.floor(Number(keys[i]));
+    const seconds = Number(value[keys[i]]);
+    if (!Number.isFinite(level) || level < DEFAULT_LEVEL) continue;
+    if (!Number.isFinite(seconds) || seconds <= 0 || seconds > MAX_BEST_TIME) continue;
+    result[String(level)] = Math.round(seconds * 10) / 10;
+  }
+  return result;
+}
+
+/**
+ * Загружает личные рекорды времени: сначала localStorage, затем VK Storage.
+ * @returns {Promise<object>} объект вида { "1": 12.3 }
+ */
+export async function loadBestTimes() {
+  const local = normalizeBestTimes(readLocalJson(LOCAL_BEST_TIMES_KEY));
+  if (Object.keys(local).length > 0) return local;
+
+  if (!initialized) return {};
+  const bridge = bridgeRef || getBridge();
+  if (!bridge) return {};
+
+  const response = await withTimeout(
+    bridge.send('VKWebAppStorageGet', { keys: [VK_BEST_TIMES_KEY] }),
+    STORAGE_TIMEOUT,
+    null
+  );
+  if (!response || !Array.isArray(response.keys)) return {};
+  const item = response.keys.find((entry) => entry && entry.key === VK_BEST_TIMES_KEY);
+  const remote = normalizeBestTimes(parseJsonValue(item ? item.value : ''));
+  if (Object.keys(remote).length > 0) {
+    writeLocalJson(LOCAL_BEST_TIMES_KEY, remote);
+  }
+  return remote;
+}
+
+/**
+ * Сохраняет рекорд уровня, только если новое время лучше прежнего.
+ * Перед записью подтягивает облачные рекорды, чтобы не затереть результат
+ * с другого устройства; затем пишет объединённый набор локально и в VK Storage.
+ * @param {number} level номер уровня
+ * @param {number} seconds время прохождения в секундах
+ * @returns {Promise<boolean>} удалось ли сохранить хотя бы в одно хранилище
+ */
+export async function saveBestTime(level, seconds) {
+  const levelNumber = Math.floor(Number(level));
+  const time = Number(seconds);
+  if (!Number.isFinite(levelNumber) || levelNumber < DEFAULT_LEVEL) return false;
+  if (!Number.isFinite(time) || time <= 0) return false;
+
+  const value = Math.round(Math.min(MAX_BEST_TIME, time) * 10) / 10;
+  const best = normalizeBestTimes(readLocalJson(LOCAL_BEST_TIMES_KEY));
+
+  const bridge = bridgeRef || getBridge();
+  if (initialized && bridge) {
+    const response = await withTimeout(
+      bridge.send('VKWebAppStorageGet', { keys: [VK_BEST_TIMES_KEY] }),
+      STORAGE_TIMEOUT,
+      null
+    );
+    if (response && Array.isArray(response.keys)) {
+      const item = response.keys.find((entry) => entry && entry.key === VK_BEST_TIMES_KEY);
+      const remote = normalizeBestTimes(parseJsonValue(item ? item.value : ''));
+      const remoteKeys = Object.keys(remote);
+      for (let i = 0; i < remoteKeys.length; i += 1) {
+        const key = remoteKeys[i];
+        if (!best[key] || remote[key] < best[key]) best[key] = remote[key];
+      }
+    }
+  }
+
+  const key = String(levelNumber);
+  if (!best[key] || value < best[key]) best[key] = value;
+
+  const localOk = writeLocalJson(LOCAL_BEST_TIMES_KEY, best);
+  if (!bridge) return localOk;
+
+  const response = await withTimeout(
+    bridge.send('VKWebAppStorageSet', {
+      key: VK_BEST_TIMES_KEY,
+      value: JSON.stringify(best),
+    }),
+    STORAGE_TIMEOUT,
+    null
+  );
+  const remoteOk = !!response && response.result !== false;
+  if (!remoteOk) console.warn('[vk] сохранение рекордов времени в VK Storage не удалось');
   return localOk || remoteOk;
 }
 
@@ -450,4 +643,98 @@ export async function showRewardedAd() {
   const ok = !!response && response.result !== false;
   if (ok) return { ok: true, simulated: false };
   return { ok: false, simulated: false };
+}
+
+/* ---------- Бустеры: заряды и восстановление по таймеру ---------- */
+
+const LOCAL_BOOSTERS_KEY = 'gusw_boosters';
+const VK_BOOSTERS_KEY = 'gusw_boosters';
+const MAX_BOOSTER_CHARGES = 2;
+const BOOSTER_IDS = ['hint', 'net', 'flip'];
+// 1 января 2100 — защита от мусора в сохранении
+const MAX_REGEN_START = 4102444800000;
+
+/** Метка старта восстановления: миллисекунды Date.now() или null. */
+function normalizeRegenStart(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n <= 0 || n > MAX_REGEN_START) return null;
+  return Math.floor(n);
+}
+
+/**
+ * Приводит сохранение зарядов к виду
+ * { hint: { charges: 2, regenStartTime: null }, net: {...}, flip: {...} }.
+ * Неизвестные/битые значения отбрасываются.
+ */
+function normalizeBoosters(value) {
+  const result = {};
+  if (!value || typeof value !== 'object') return result;
+  BOOSTER_IDS.forEach((id) => {
+    const entry = value[id];
+    if (!entry || typeof entry !== 'object') return;
+    const charges = Math.floor(Number(entry.charges));
+    if (!Number.isFinite(charges)) return;
+    result[id] = {
+      charges: Math.max(0, Math.min(MAX_BOOSTER_CHARGES, charges)),
+      regenStartTime: normalizeRegenStart(entry.regenStartTime),
+    };
+  });
+  return result;
+}
+
+/**
+ * Загружает заряды бустеров: сначала localStorage (мгновенно), затем VK Storage.
+ * @returns {Promise<object|null>}
+ */
+export async function loadBoosters() {
+  const local = normalizeBoosters(readLocalJson(LOCAL_BOOSTERS_KEY));
+  if (Object.keys(local).length > 0) return local;
+  return loadBoostersRemote();
+}
+
+/**
+ * Заряды бустеров только из VK Storage — для объединения прогресса
+ * между устройствами. Вне ВКонтакте (или до инициализации моста) — null.
+ * @returns {Promise<object|null>}
+ */
+export async function loadBoostersRemote() {
+  if (!initialized) return null;
+  const bridge = bridgeRef || getBridge();
+  if (!bridge) return null;
+
+  const response = await withTimeout(
+    bridge.send('VKWebAppStorageGet', { keys: [VK_BOOSTERS_KEY] }),
+    STORAGE_TIMEOUT,
+    null
+  );
+  if (!response || !Array.isArray(response.keys)) return null;
+  const item = response.keys.find((entry) => entry && entry.key === VK_BOOSTERS_KEY);
+  const remote = normalizeBoosters(parseJsonValue(item ? item.value : ''));
+  return Object.keys(remote).length > 0 ? remote : null;
+}
+
+/**
+ * Сохраняет заряды бустеров и таймеры восстановления:
+ * всегда в localStorage, плюс в VK Storage при наличии моста.
+ * @param {object} payload — { hint: { charges, regenStartTime }, ... }
+ * @returns {Promise<boolean>}
+ */
+export async function saveBoosters(payload) {
+  const value = normalizeBoosters(payload);
+  const localOk = writeLocalJson(LOCAL_BOOSTERS_KEY, value);
+
+  // вне ВКонтакте (мост не инициализирован) хватает localStorage
+  if (!initialized) return localOk;
+
+  const bridge = bridgeRef || getBridge();
+  if (!bridge) return localOk;
+
+  const response = await withTimeout(
+    bridge.send('VKWebAppStorageSet', { key: VK_BOOSTERS_KEY, value: JSON.stringify(value) }),
+    STORAGE_TIMEOUT,
+    null
+  );
+  const remoteOk = !!response && response.result !== false;
+  if (!remoteOk) console.warn('[vk] сохранение бустеров в VK Storage не удалось');
+  return localOk || remoteOk;
 }
