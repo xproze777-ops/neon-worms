@@ -19,43 +19,55 @@ import {
   saveSkinsProgress,
   showRewardedAd,
 } from './vk.js';
+import { t } from './i18n.js';
 
 export const DEFAULT_SKIN_ID = 'neon';
 
 /**
  * Пять скинов магазина.
  * adsRequired — сколько успешных просмотров рекламы нужно для открытия.
+ * Название и описание берутся из словаря локализации (js/i18n.js).
  */
 export const SKINS = [
   {
     id: 'neon',
-    name: 'Неоновая классика',
+    nameKey: 'skins.neon.name',
     adsRequired: 0,
-    tagline: 'Классическое неоновое свечение — открыт сразу',
+    taglineKey: 'skins.neon.desc',
+    get name() { return t(this.nameKey); },
+    get tagline() { return t(this.taglineKey); },
   },
   {
     id: 'newyear',
-    name: 'Новогодние',
+    nameKey: 'skins.newyear.name',
     adsRequired: 1,
-    tagline: 'Карамельные красно-белые полоски и шапка Санты',
+    taglineKey: 'skins.newyear.desc',
+    get name() { return t(this.nameKey); },
+    get tagline() { return t(this.taglineKey); },
   },
   {
     id: 'love',
-    name: 'Влюблённые',
+    nameKey: 'skins.love.name',
     adsRequired: 2,
-    tagline: 'Розовый неон, сердечки на сегментах и глазки-сердечки',
+    taglineKey: 'skins.love.desc',
+    get name() { return t(this.nameKey); },
+    get tagline() { return t(this.taglineKey); },
   },
   {
     id: 'gems',
-    name: 'Самоцветы',
+    nameKey: 'skins.gems.name',
     adsRequired: 3,
-    tagline: 'Рубин, изумруд, сапфир и аметист с яркими гранями',
+    taglineKey: 'skins.gems.desc',
+    get name() { return t(this.nameKey); },
+    get tagline() { return t(this.taglineKey); },
   },
   {
     id: 'gold',
-    name: 'Золотой дракон',
+    nameKey: 'skins.gold.name',
     adsRequired: 4,
-    tagline: 'Переливающееся золото, блики и золотой неон',
+    taglineKey: 'skins.gold.desc',
+    get name() { return t(this.nameKey); },
+    get tagline() { return t(this.taglineKey); },
   },
 ];
 

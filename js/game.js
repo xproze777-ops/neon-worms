@@ -64,10 +64,14 @@
 import { getLevel, getDailyLevel, TOTAL_LEVELS } from './levels.js';
 import { saveProgress } from './vk.js';
 import { getActiveSkinId, drawSkinBody, drawSkinHead, skinHeartEyes } from './skins.js';
+import { t } from './i18n.js';
 
 const SOUND_KEY = 'gusw_sound';
 const MAX_HEARTS = 3;
-const AD_CONTINUE_LABEL = 'Продолжить за рекламу 🎬';
+/** Надпись кнопки «Продолжить за рекламу» (по текущему языку). */
+function adContinueLabel() {
+  return t('game.adContinue');
+}
 const WORM_SPEED = 10;         // клеток в секунду
 const WINK_TIME = 0.3;         // подмигивание перед уползанием, сек
 const CHARGE_SPEED = 12;       // рывок к препятствию перед ударом, клеток/с
@@ -362,7 +366,7 @@ export function createGame(options) {
   const overlayAdButton = document.createElement('button');
   overlayAdButton.type = 'button';
   overlayAdButton.className = 'gs-btn gs-btn--ad';
-  overlayAdButton.textContent = AD_CONTINUE_LABEL;
+  overlayAdButton.textContent = adContinueLabel();
   overlayAdButton.hidden = true;
 
   card.appendChild(overlayTitle);
@@ -385,7 +389,7 @@ export function createGame(options) {
     counter.innerHTML =
       '<span class="worms-left__icon" aria-hidden="true">🐍</span>' +
       '<span class="worms-left__text">' +
-      '<span class="worms-left__cap">Осталось</span>' +
+      '<span class="worms-left__cap">' + t('counter.left') + '</span>' +
       '<span id="worms-left-value" class="worms-left__num">0</span>' +
       '</span>';
     holder.appendChild(counter);
@@ -408,7 +412,7 @@ export function createGame(options) {
     counterShown = left;
     counterValue.textContent = String(left);
     counter.classList.toggle('is-empty', left === 0);
-    counter.setAttribute('aria-label', `Осталось гусениц: ${left}`);
+    counter.setAttribute('aria-label', t('counter.aria', { n: left }));
   }
 
   let overlayAction = 'next';
@@ -425,7 +429,7 @@ export function createGame(options) {
     if (state.phase !== 'lose' || state.adReviveUsed || state.adRevivePending) return;
     state.adRevivePending = true;
     overlayAdButton.disabled = true;
-    overlayAdButton.textContent = 'Показ рекламы…';
+    overlayAdButton.textContent = t('game.adLoading');
     emit('game:adcontinue', { level: state.level, mode: state.mode });
   }
 
@@ -434,7 +438,7 @@ export function createGame(options) {
     const ok = !!(event.detail && event.detail.ok);
     state.adRevivePending = false;
     overlayAdButton.disabled = false;
-    overlayAdButton.textContent = AD_CONTINUE_LABEL;
+    overlayAdButton.textContent = adContinueLabel();
     if (!ok || state.phase !== 'lose') return;
     state.adReviveUsed = true;   // 1 раз за попытку уровня
     state.hearts = MAX_HEARTS;   // полностью восстанавливаем все сердца
@@ -453,7 +457,7 @@ export function createGame(options) {
     // кнопка продолжения за рекламу — над «Начать заново», пока не использована
     overlayAdButton.hidden = !adLabel;
     overlayAdButton.disabled = false;
-    overlayAdButton.textContent = adLabel || AD_CONTINUE_LABEL;
+    overlayAdButton.textContent = adLabel || adContinueLabel();
     overlay.classList.add('is-open');
   }
 
@@ -461,8 +465,28 @@ export function createGame(options) {
     overlay.classList.remove('is-open');
     state.adRevivePending = false;
     overlayAdButton.disabled = false;
-    overlayAdButton.textContent = AD_CONTINUE_LABEL;
+    overlayAdButton.textContent = adContinueLabel();
   }
+
+  /** Смена языка: обновляем надписи открытого окна поражения и счётчик. */
+  function refreshTexts() {
+    if (state.phase === 'lose') {
+      const adLabel = state.adReviveUsed ? null : adContinueLabel();
+      overlayTitle.textContent = t('game.loseTitle');
+      overlayText.textContent = state.adReviveUsed ? t('game.loseTextUsed') : t('game.loseText');
+      overlayButton.textContent = t('game.restart');
+      overlayAdButton.hidden = !adLabel;
+      overlayAdButton.textContent = state.adRevivePending ? t('game.adLoading') : (adLabel || adContinueLabel());
+    } else if (overlayAdButton.textContent !== t('game.adLoading')) {
+      overlayAdButton.textContent = adContinueLabel();
+    }
+    // подпись счётчика (в разметке обновляется через data-i18n, здесь — страховка)
+    const capNode = counter ? counter.querySelector('.worms-left__cap') : null;
+    if (capNode) capNode.textContent = t('counter.left');
+    counterShown = -1;
+    updateCounter();
+  }
+  window.addEventListener('i18n:change', refreshTexts);
 
   /* ---------- Звук (WebAudio, включается после первого касания) ---------- */
 
@@ -2810,14 +2834,12 @@ export function createGame(options) {
     state.phase = 'lose';
     playSound('lose');
     showOverlay(
-      'Сердца кончились',
-      state.adReviveUsed
-        ? 'Реклама за продолжение на этом уровне уже использована'
-        : 'Гусеницы ещё на поле — посмотри рекламу и продолжи с того же места',
-      'Начать заново',
+      t('game.loseTitle'),
+      state.adReviveUsed ? t('game.loseTextUsed') : t('game.loseText'),
+      t('game.restart'),
       'retry',
       true,
-      state.adReviveUsed ? null : AD_CONTINUE_LABEL
+      state.adReviveUsed ? null : adContinueLabel()
     );
   }
 

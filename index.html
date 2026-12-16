@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#232936">
-  <meta name="description" content="Головоломка для VK Mini Apps">
-  <title>Головоломка</title>
+  <meta name="description" content="Головоломка для VK Mini Apps" data-i18n-content="app.description">
+  <title data-i18n="app.title">Головоломка</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js" defer></script>
@@ -17,10 +17,10 @@
   <!-- ВЕРХНЯЯ ПАНЕЛЬ -->
   <header id="top-panel" class="panel">
     <div class="level-wrap">
-      <span id="boss-badge" class="boss-badge" hidden>БОСС</span>
-      <span id="mode-badge" class="mode-badge" hidden>УРОВЕНЬ ДНЯ</span>
+      <span id="boss-badge" class="boss-badge" hidden data-i18n="mode.boss">БОСС</span>
+      <span id="mode-badge" class="mode-badge" hidden data-i18n="mode.daily">УРОВЕНЬ ДНЯ</span>
       <div class="level-badge">
-        <span class="level-badge__cap">Уровень</span>
+        <span class="level-badge__cap" data-i18n="level.cap">Уровень</span>
         <span id="level-value" class="level-badge__num">1</span>
       </div>
     </div>
@@ -32,20 +32,20 @@
     </div>
 
     <div class="top-actions">
-      <button id="btn-daily" type="button" class="icon-btn" aria-label="Испытание дня" aria-haspopup="dialog" aria-expanded="false">
+      <button id="btn-daily" type="button" class="icon-btn" data-i18n-aria="btn.daily" aria-label="Испытание дня" aria-haspopup="dialog" aria-expanded="false">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-trophy"/></svg>
       </button>
-      <button id="btn-skins" type="button" class="icon-btn" aria-label="Магазин скинов" aria-haspopup="dialog" aria-expanded="false">
+      <button id="btn-skins" type="button" class="icon-btn" data-i18n-aria="btn.skins" aria-label="Магазин скинов" aria-haspopup="dialog" aria-expanded="false">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-palette"/></svg>
       </button>
-      <button id="btn-sound" type="button" class="icon-btn" aria-label="Звук включён" aria-pressed="true">
+      <button id="btn-sound" type="button" class="icon-btn" data-i18n-aria="btn.soundOn" aria-label="Звук включён" aria-pressed="true">
         <svg class="icon icon--on" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sound-on"/></svg>
         <svg class="icon icon--off" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-sound-off"/></svg>
       </button>
-      <button id="btn-restart" type="button" class="icon-btn" aria-label="Начать уровень заново">
+      <button id="btn-restart" type="button" class="icon-btn" data-i18n-aria="btn.restartLevel" aria-label="Начать уровень заново">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-restart"/></svg>
       </button>
-      <button id="btn-pause" type="button" class="icon-btn" aria-label="Пауза" aria-pressed="false">
+      <button id="btn-pause" type="button" class="icon-btn" data-i18n-aria="btn.pause" aria-label="Пауза" aria-pressed="false">
         <svg class="icon icon--pause" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-pause"/></svg>
         <svg class="icon icon--play" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-play"/></svg>
       </button>
@@ -55,7 +55,7 @@
   <!-- ИГРОВАЯ ОБЛАСТЬ -->
   <main id="game-area">
     <div id="canvas-holder">
-      <canvas id="game-canvas" aria-label="Игровое поле"></canvas>
+      <canvas id="game-canvas" data-i18n-aria="canvas.aria" aria-label="Игровое поле"></canvas>
 
       <!-- Счётчик оставшихся гусениц (правый верхний угол поля) -->
       <div id="worms-left" class="worms-left" role="status" aria-live="polite" aria-label="Осталось гусениц: 0">
@@ -63,31 +63,31 @@
           <svg viewBox="0 0 24 24"><use href="#icon-worm"/></svg>
         </span>
         <span class="worms-left__text">
-          <span class="worms-left__cap">Осталось</span>
+          <span class="worms-left__cap" data-i18n="counter.left">Осталось</span>
           <span id="worms-left-value" class="worms-left__num">0</span>
         </span>
       </div>
 
       <div id="pause-overlay" class="pause-overlay" hidden>
         <div class="pause-card">
-          <span class="pause-card__title">Пауза</span>
-          <span class="pause-card__text">Нажми ▶, чтобы продолжить</span>
-          <button id="btn-resume" type="button" class="pause-btn pause-btn--main">Продолжить</button>
+          <span class="pause-card__title" data-i18n="pause.title">Пауза</span>
+          <span class="pause-card__text" data-i18n="pause.text">Нажми ▶, чтобы продолжить</span>
+          <button id="btn-resume" type="button" class="pause-btn pause-btn--main" data-i18n="btn.resume">Продолжить</button>
 
           <!-- экран выбора уровней: открытые кнопки создаёт js/main.js -->
           <div class="pause-levels">
-            <span class="pause-levels__cap">Уровни</span>
-            <div id="pause-levels" class="pause-levels__grid" role="group" aria-label="Выбор уровня"></div>
+            <span class="pause-levels__cap" data-i18n="pause.levels">Уровни</span>
+            <div id="pause-levels" class="pause-levels__grid" role="group" data-i18n-aria="pause.levelsAria" aria-label="Выбор уровня"></div>
           </div>
         </div>
       </div>
     </div>
 
-    <aside id="zoom-control" aria-label="Масштаб поля">
+    <aside id="zoom-control" data-i18n-aria="zoom.aria" aria-label="Масштаб поля">
       <output id="zoom-label" class="zoom-label" for="zoom-slider">1.0x</output>
       <input id="zoom-slider" class="zoom-slider" type="range"
              min="0.5" max="4.5" step="0.05" value="1"
-             aria-label="Масштаб от 0.5x до 4.5x">
+             data-i18n-aria="zoom.sliderAria" aria-label="Масштаб от 0.5x до 4.5x">
     </aside>
   </main>
 
@@ -95,7 +95,7 @@
   <footer id="bottom-panel" class="panel">
     <button id="booster-hint" type="button" class="booster" data-booster="hint">
       <svg class="booster__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-hint"/></svg>
-      <span class="booster__name">Подсказка</span>
+      <span class="booster__name" data-i18n="booster.hint">Подсказка</span>
       <span class="booster__status" hidden>
         <span class="booster__timer" aria-hidden="true"></span>
         <span class="booster__regen" hidden></span>
@@ -103,7 +103,7 @@
     </button>
     <button id="booster-net" type="button" class="booster" data-booster="net">
       <svg class="booster__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-net"/></svg>
-      <span class="booster__name">Сачок</span>
+      <span class="booster__name" data-i18n="booster.net">Сачок</span>
       <span class="booster__status" hidden>
         <span class="booster__timer" aria-hidden="true"></span>
         <span class="booster__regen" hidden></span>
@@ -111,7 +111,7 @@
     </button>
     <button id="booster-flip" type="button" class="booster" data-booster="flip">
       <svg class="booster__icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-flip"/></svg>
-      <span class="booster__name">Разворот</span>
+      <span class="booster__name" data-i18n="booster.flip">Разворот</span>
       <span class="booster__status" hidden>
         <span class="booster__timer" aria-hidden="true"></span>
         <span class="booster__regen" hidden></span>
@@ -120,7 +120,7 @@
   </footer>
 
   <!-- ЭКРАН ПОБЕДЫ: лёгкое затемнение + фейерверки + эмблема + кнопки -->
-  <div id="win-overlay" class="win-overlay" role="dialog" aria-modal="true" aria-label="Уровень пройден" hidden>
+  <div id="win-overlay" class="win-overlay" role="dialog" aria-modal="true" data-i18n-aria="win.levelAria" aria-label="Уровень пройден" hidden>
     <canvas id="fireworks-canvas" class="fireworks-canvas" aria-hidden="true"></canvas>
 
     <div class="win-content">
@@ -185,48 +185,48 @@
             <path d="M226 128 262 150l-18 8 18 18-46-8z" fill="#8c0a1f"/>
             <path d="M56 112h188l-12 28 12 28H56l12-28z" fill="url(#win-ribbon)"/>
             <path d="M68 140h164" stroke="#ff8a97" stroke-opacity=".5" stroke-width="2"/>
-            <text class="win-emblem__text" x="150" y="151" text-anchor="middle">Победа!</text>
+            <text class="win-emblem__text" x="150" y="151" text-anchor="middle" data-i18n="win.title">Победа!</text>
           </g>
         </svg>
 
-        <span id="win-boss-label" class="win-emblem__boss" hidden>Босс повержен!</span>
+        <span id="win-boss-label" class="win-emblem__boss" hidden data-i18n="win.bossDefeated">Босс повержен!</span>
       </div>
 
       <!-- Результат уровня: название, время и мини-топ лучших времён -->
-      <section id="win-stats" class="win-stats" aria-label="Результат уровня">
+      <section id="win-stats" class="win-stats" data-i18n-aria="win.statsAria" aria-label="Результат уровня">
         <div class="win-stats__head">
           <span id="win-level-title" class="win-stats__title">Уровень 1</span>
           <span id="win-level-shape" class="win-stats__shape" hidden></span>
         </div>
         <div class="win-stats__time-row">
-          <span class="win-stats__time-cap">Ваше время</span>
+          <span class="win-stats__time-cap" data-i18n="win.yourTime">Ваше время</span>
           <strong id="win-time-value" class="win-stats__time-value">00:00.0</strong>
-          <span id="win-record-badge" class="win-stats__record" hidden>Новый рекорд!</span>
+          <span id="win-record-badge" class="win-stats__record" hidden data-i18n="win.newRecord">Новый рекорд!</span>
         </div>
         <div class="win-top">
-          <span class="win-top__cap">Лучшее время</span>
+          <span class="win-top__cap" data-i18n="win.bestTime">Лучшее время</span>
           <ol id="win-top-list" class="win-top__list"></ol>
         </div>
       </section>
 
       <div class="win-actions">
         <div id="win-toast" class="win-toast" role="status" aria-live="polite" hidden></div>
-        <button id="btn-win-continue" type="button" class="win-btn win-btn--gold">Продолжить</button>
-        <button id="btn-win-back" type="button" class="win-btn win-btn--ghost" hidden>Вернуться к уровню</button>
-        <button id="btn-win-leaderboard" type="button" class="win-btn win-btn--blue">Таблица лидеров</button>
+        <button id="btn-win-continue" type="button" class="win-btn win-btn--gold" data-i18n="btn.continue">Продолжить</button>
+        <button id="btn-win-back" type="button" class="win-btn win-btn--ghost" hidden data-i18n="btn.backToLevel">Вернуться к уровню</button>
+        <button id="btn-win-leaderboard" type="button" class="win-btn win-btn--blue" data-i18n="btn.leaderboard">Таблица лидеров</button>
       </div>
     </div>
   </div>
 
   <!-- МАГАЗИН СКИНОВ -->
-  <div id="skins-overlay" class="skins-overlay" role="dialog" aria-modal="true" aria-label="Магазин скинов" hidden>
+  <div id="skins-overlay" class="skins-overlay" role="dialog" aria-modal="true" data-i18n-aria="skins.title" aria-label="Магазин скинов" hidden>
     <div class="skins-card">
       <header class="skins-head">
         <div class="skins-head__titles">
-          <span class="skins-head__title">Магазин скинов</span>
-          <span class="skins-head__sub">Смотри рекламу — открывай новые змейки</span>
+          <span class="skins-head__title" data-i18n="skins.title">Магазин скинов</span>
+          <span class="skins-head__sub" data-i18n="skins.sub">Смотри рекламу — открывай новые змейки</span>
         </div>
-        <button id="btn-skins-close" type="button" class="skins-close" aria-label="Закрыть магазин">×</button>
+        <button id="btn-skins-close" type="button" class="skins-close" data-i18n-aria="skins.close" aria-label="Закрыть магазин">×</button>
       </header>
 
       <div id="skins-note" class="skins-note" role="status" aria-live="polite" hidden></div>
@@ -236,18 +236,18 @@
   </div>
 
   <!-- ИСПЫТАНИЕ ДНЯ -->
-  <div id="daily-overlay" class="daily-overlay" role="dialog" aria-modal="true" aria-label="Испытание дня" hidden>
+  <div id="daily-overlay" class="daily-overlay" role="dialog" aria-modal="true" data-i18n-aria="daily.title" aria-label="Испытание дня" hidden>
     <div class="daily-card">
       <header class="daily-head">
         <div class="daily-head__titles">
-          <span class="daily-head__title">Испытание дня</span>
-          <span class="daily-head__sub">Поле 19×19 и очень много гусениц</span>
+          <span class="daily-head__title" data-i18n="daily.title">Испытание дня</span>
+          <span class="daily-head__sub" data-i18n="daily.sub">Поле 19×19 и очень много гусениц</span>
         </div>
-        <button id="btn-daily-close" type="button" class="daily-close" aria-label="Закрыть испытание">×</button>
+        <button id="btn-daily-close" type="button" class="daily-close" data-i18n-aria="daily.close" aria-label="Закрыть испытание">×</button>
       </header>
 
       <div class="daily-date-row">
-        <span class="daily-date-cap">Сегодня</span>
+        <span class="daily-date-cap" data-i18n="daily.today">Сегодня</span>
         <span id="daily-date" class="daily-date">—</span>
       </div>
 
@@ -255,25 +255,27 @@
         <span class="daily-status__icon" aria-hidden="true">
           <svg viewBox="0 0 24 24"><use href="#icon-trophy"/></svg>
         </span>
-        <span id="daily-status-text" class="daily-status__text">Не пройдено — забери награду!</span>
+        <span id="daily-status-text" class="daily-status__text" data-i18n="daily.statusPending">Не пройдено — забери награду!</span>
       </div>
 
       <div class="daily-timer-row">
-        <span class="daily-timer-cap">Новое испытание через</span>
+        <span class="daily-timer-cap" data-i18n="daily.next">Новое испытание через</span>
         <span id="daily-timer" class="daily-timer">00:00:00</span>
       </div>
 
-      <p class="daily-hint">Награда за прохождение — <b>+1 заряд случайного бустера</b>. Один раз в день.</p>
+      <p class="daily-hint" data-i18n-html="daily.hintHtml">Награда за прохождение — <b>+1 заряд случайного бустера</b>. Один раз в день.</p>
 
       <div class="daily-actions">
-        <button id="btn-daily-play" type="button" class="daily-btn daily-btn--gold">Играть уровень дня</button>
+        <button id="btn-daily-play" type="button" class="daily-btn daily-btn--gold" data-i18n="daily.play">Играть уровень дня</button>
         <button id="btn-daily-practice" type="button" class="daily-btn daily-btn--blue daily-btn--stack"
+                data-i18n-title="daily.practiceSub"
                 title="Случайный сложный уровень без награды"
+                data-i18n-aria="daily.practiceAria"
                 aria-label="Тренировка. Случайный сложный уровень без награды">
-          <span class="daily-btn__title">Тренировка</span>
-          <span class="daily-btn__sub">Случайный сложный уровень без награды</span>
+          <span class="daily-btn__title" data-i18n="daily.practiceTitle">Тренировка</span>
+          <span class="daily-btn__sub" data-i18n="daily.practiceSub">Случайный сложный уровень без награды</span>
         </button>
-        <button id="btn-daily-exit" type="button" class="daily-btn daily-btn--ghost" hidden>Вернуться к обычным уровням</button>
+        <button id="btn-daily-exit" type="button" class="daily-btn daily-btn--ghost" hidden data-i18n="daily.back">Вернуться к обычным уровням</button>
       </div>
     </div>
   </div>
@@ -342,6 +344,18 @@
   </symbol>
 </svg>
 
+<!-- GamePush SDK (проект 35297): официальный загрузчик с резервными зеркалами -->
+<script>
+  window.onGPInit = function (gp) {
+    window.__gpInstance = gp;
+    // язык мог прийти из GamePush — перепроверяем локализацию
+    if (typeof window.__syncI18n === 'function') window.__syncI18n();
+    window.dispatchEvent(new CustomEvent('gp-ready', { detail: gp }));
+  };
+  ((s,c,a,r,e)=>{var f=0,p=0,t={},a=r.map(()=>new AbortController),l=u=>{t[u]=1;var d=c.createElement(o);d.async=1;d.src=u+e;d.onerror=()=>d.remove();var g=c.getElementsByTagName(o)[0];g.parentNode.insertBefore(d,g)},j=u=>{if(f)return;f=1;a.forEach(x=>x.abort());u?l(u):n()},q=()=>++p>=r.length&&j();r.forEach((u,i)=>s.fetch(u,{method:"HEAD",signal:a[i].signal}).then(x=>x.ok?j(u):q()).catch(q));s.setTimeout(j,5000)})(window,document,"script",atob("aHR0cHM6Ly9ncy5lcG9uZXNoLmNvbS9zZGsvZ2FtZS1zY29yZS5qcyxodHRwczovL3MzLmdhbWVwdXNoLmNvbS9zZGsvZ2FtZS1zY29yZS5qcyxodHRwczovL3MzLWV1LmdhbWVwdXNoLmNvbS9zZGsvZ2FtZS1zY29yZS5qcyxodHRwczovL2dhbWVwdXNoLmNvbS9zZGsvZ2FtZS1zY29yZS5qcw==").split(","),"?projectId=35297&publicToken=bfNos0S89KbfMs5CIwDD01cUsBypUDbd&callback=onGPInit");
+</script>
+
+<script type="module" src="js/i18n.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

@@ -18,6 +18,9 @@ import {
   loadBoosters,
   loadBoostersRemote,
   saveBoosters,
+  saveSoundPreference,
+  showInterstitialAd,
+  getRivalNames,
 } from './vk.js';
 import { TOTAL_LEVELS, dateSeedFor } from './levels.js';
 import { createGame } from './game.js';
@@ -30,6 +33,7 @@ import {
   watchAdForSkin,
   drawSkinPreview,
 } from './skins.js';
+import { t, getLang, getMonths } from './i18n.js';
 
 const SOUND_KEY = 'gusw_sound';
 const MAX_HEARTS = 3;
@@ -39,23 +43,19 @@ const MAX_ZOOM = 4.5;
 const MAX_BOOSTER_CHARGES = 2;          // максимум зарядов каждого бустера
 const BOOSTER_REGEN_INTERVAL = 10 * 60 * 1000; // +1 заряд за 10 минут (600 000 мс)
 const BOOSTER_TYPES = ['hint', 'net', 'flip'];
-const BOOSTER_PROMPTS = {
-  net: 'Сачок активен: нажмите на гусеницу, чтобы поймать её',
-  flip: 'Разворот активен: нажмите на гусеницу, чтобы развернуть её',
-};
-const BOOSTER_NAMES = { hint: 'Подсказка', net: 'Сачок', flip: 'Разворот' };
-// месяцы для даты в окне «Испытание дня»
-const MONTHS_RU = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
-  'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+// ключи локализации подсказок и названий бустеров
+const BOOSTER_PROMPTS = { net: 'booster.prompt.net', flip: 'booster.prompt.flip' };
+const BOOSTER_NAME_KEYS = { hint: 'booster.hint', net: 'booster.net', flip: 'booster.flip' };
+
+/** Название бустера на текущем языке. */
+function boosterName(type) {
+  return t(BOOSTER_NAME_KEYS[type] || 'booster.hint');
+}
 
 // неоновые цвета искр фейерверка на экране победы
 const FIREWORK_COLORS = ['#ff4d6d', '#ffd166', '#45e0ff', '#a06bff', '#7cff8a', '#ff8ae2', '#ffffff'];
 
-// ники «соперников» в мини-топе лучшего времени на экране победы
-const WIN_RIVAL_NAMES = [
-  'НеоНчик', 'Гусеница228', 'ZmeiKing', 'ЛюсяПолзуся', 'КиберЧервь',
-  'МаксимПузо', 'Неон-Ниндзя', 'УлиткаX', 'СлизеньПро', 'МиссКлубок',
-];
+// ники «соперников» в мини-топе лучшего времени (по языку) — см. getRivalNames() в js/vk.js
 
 const state = {
   level: 1,                              // текущий запущенный уровень
@@ -89,6 +89,7 @@ let game = null;
 let toastTimer = 0;
 let winToastTimer = 0;
 let leaderboardBusy = false;
+let interstitialBusy = false;
 let skinsPreviewRaf = 0;
 let skinsPreviewLast = 0;
 let skinsNoteTimer = 0;
@@ -180,7 +181,7 @@ function renderLevelBadges() {
   if (dom.modeBadge) {
     dom.modeBadge.hidden = !special;
     if (special) {
-      dom.modeBadge.textContent = state.mode === 'practice' ? 'ТРЕНИРОВКА' : 'УРОВЕНЬ ДНЯ';
+      dom.modeBadge.textContent = t(state.mode === 'practice' ? 'mode.practice' : 'mode.daily');
     }
     dom.modeBadge.classList.toggle('is-practice', state.mode === 'practice');
   }
@@ -194,7 +195,7 @@ function setHearts(count) {
     hearts.forEach((heart, index) => {
       heart.classList.toggle('is-lost', index >= n);
     });
-    dom.hearts.setAttribute('aria-label', `Жизни: ${n} из ${MAX_HEARTS}`);
+    dom.hearts.setAttribute('aria-label', t('hearts.aria', { n, max: MAX_HEARTS }));
   }
 }
 
@@ -202,13 +203,12 @@ function setMuted(muted) {
   state.muted = !!muted;
   if (dom.btnSound) {
     dom.btnSound.setAttribute('aria-pressed', state.muted ? 'false' : 'true');
-    dom.btnSound.setAttribute('aria-label', state.muted ? 'Звук выключен' : 'Звук включён');
+    dom.btnSound.setAttribute('aria-label', t(state.muted ? 'btn.soundOff' : 'btn.soundOn'));
   }
-  try {
-    window.localStorage.setItem(SOUND_KEY, state.muted ? '0' : '1');
-  } catch (error) {
+  // сохраняем настройку звука: localStorage + облако GamePush
+  saveSoundPreference(state.muted).catch((error) => {
     console.warn('[main] не удалось сохранить настройку звука:', error);
-  }
+  });
   emit('game:sound', { muted: state.muted });
 }
 
@@ -216,7 +216,7 @@ function setPaused(paused) {
   state.paused = !!paused;
   if (dom.btnPause) {
     dom.btnPause.setAttribute('aria-pressed', state.paused ? 'true' : 'false');
-    dom.btnPause.setAttribute('aria-label', state.paused ? 'Продолжить' : 'Пауза');
+    dom.btnPause.setAttribute('aria-label', t(state.paused ? 'btn.resume' : 'btn.pause'));
   }
   if (dom.pauseOverlay) dom.pauseOverlay.hidden = !state.paused;
   if (state.paused && state.boosterMode) setBoosterMode(null);
@@ -400,8 +400,7 @@ function renderBooster(type) {
     regenNode.textContent = charges <= 0 ? `+${MAX_BOOSTER_CHARGES} 🎬` : '+1 🎬';
   }
 
-  const nameNode = button.querySelector('.booster__name');
-  const name = nameNode ? nameNode.textContent.trim() : type;
+  const name = boosterName(type);
   const active = state.boosterMode === type;
   const empty = charges <= 0;
 
@@ -413,11 +412,13 @@ function renderBooster(type) {
   button.setAttribute('aria-disabled', 'false');
 
   if (maxed) {
-    button.setAttribute('aria-label', `${name}. Зарядов: ${charges}. Максимум`);
+    button.setAttribute('aria-label', t('booster.ariaMax', { name, charges }));
   } else if (empty) {
-    button.setAttribute('aria-label', `${name}. Зарядов нет. Следующий через ${timerText}. Нажмите, чтобы пополнить за рекламу`);
+    button.setAttribute('aria-label', t('booster.ariaEmpty', { name, time: timerText }));
   } else {
-    button.setAttribute('aria-label', `${name}. Зарядов: ${charges}. Следующий через ${timerText}. «+🎬» — пополнить до ${MAX_BOOSTER_CHARGES}`);
+    button.setAttribute('aria-label', t('booster.ariaNext', {
+      name, charges, time: timerText, max: MAX_BOOSTER_CHARGES,
+    }));
   }
 }
 
@@ -462,8 +463,8 @@ function boosterTick() {
   if (changed) saveBoosterProgress();
   renderBoosters();
   if (gained.length > 0 && !state.paused) {
-    const names = gained.map((type) => `«${BOOSTER_NAMES[type] || type}»`).join(', ');
-    showBoosterToast(`Восстановлен заряд: ${names}`, 2200);
+    const names = gained.map(boosterName).join(', ');
+    showBoosterToast(t('toast.boosterRestored', { names }), 2200);
   }
 }
 
@@ -530,6 +531,65 @@ async function syncBoostersFromCloud() {
   saveBoosterProgress();
 }
 
+/**
+ * Interstitial-реклама после победы (GamePush → gp.ads.showFullscreen).
+ * На «Уровне дня» и тренировке не показывается, чтобы не отвлекать от награды.
+ * Вне GamePush (обычный браузер) функция просто ничего не делает.
+ */
+async function showWinInterstitial(detail) {
+  if (interstitialBusy) return;
+  const mode = detail && detail.mode;
+  if (mode === 'daily' || mode === 'practice') return;
+
+  interstitialBusy = true;
+  try {
+    await showInterstitialAd();
+  } catch (error) {
+    console.warn('[main] не удалось показать межстраничную рекламу:', error);
+  } finally {
+    interstitialBusy = false;
+  }
+  // на время рекламы платформа ставит игру на паузу — возвращаем экран победы
+  if (state.paused && dom.winOverlay && dom.winOverlay.classList.contains('is-open')) {
+    setPaused(false);
+  }
+}
+
+/**
+ * Догружает облачный прогресс, если GamePush подключился позже старта игры
+ * (событие vk:ready из js/vk.js). Текущий уровень игрока не меняем.
+ */
+async function syncCloudProgress() {
+  try {
+    const savedMax = await loadMaxUnlockedLevel();
+    if (savedMax > state.maxUnlockedLevel) {
+      state.maxUnlockedLevel = savedMax;
+      renderLevelGrid();
+    }
+  } catch (error) {
+    console.warn('[main] не удалось обновить максимум уровней из облака:', error);
+  }
+
+  try {
+    state.lastDailyDone = await loadDailyDate();
+  } catch (error) {
+    console.warn('[main] не удалось обновить дату «Уровня дня»:', error);
+  }
+  if (dom.btnDaily) {
+    dom.btnDaily.classList.toggle('is-ready', Number(state.lastDailyDone) !== todaySeed());
+  }
+
+  try {
+    state.bestTimes = await loadBestTimes();
+  } catch (error) {
+    console.warn('[main] не удалось обновить рекорды времени:', error);
+  }
+
+  // заряды бустеров и скины: объединяем локальное сохранение с облаком
+  void syncBoostersFromCloud();
+  void syncSkinsFromCloud();
+}
+
 function ensureBoosterToast() {
   if (dom.boosterToast) return dom.boosterToast;
   const toast = document.createElement('div');
@@ -576,7 +636,7 @@ function setBoosterMode(mode) {
   const next = mode === 'net' || mode === 'flip' ? mode : null;
   state.boosterMode = next;
   renderBoosters();
-  showBoosterToast(next ? BOOSTER_PROMPTS[next] : '');
+  showBoosterToast(next ? t(BOOSTER_PROMPTS[next]) : '');
   emit('game:boostermode', { mode: next });
 }
 
@@ -640,7 +700,7 @@ async function handleBoosterAdRefill(type) {
 
   if (!(result && result.ok)) {
     renderBooster(type);
-    showBoosterToast('Реклама сейчас недоступна — попробуйте ещё раз', 2800);
+    showBoosterToast(t('toast.adUnavailable'), 2800);
     return;
   }
 
@@ -648,7 +708,7 @@ async function handleBoosterAdRefill(type) {
   state.boosterRegen[type] = null;
   saveBoosterProgress();
   renderBoosters();
-  showBoosterToast(`«${BOOSTER_NAMES[type] || type}» пополнен до ${MAX_BOOSTER_CHARGES} 🎬`, 2400);
+  showBoosterToast(t('toast.boosterRefilled', { name: boosterName(type), max: MAX_BOOSTER_CHARGES }), 2400);
 }
 
 /** Игра сообщает, что бустер реально применён (ok) или не сработал. */
@@ -659,16 +719,16 @@ function onBoosterUsed(event) {
 
   if (!detail.ok) {
     if (type === 'hint' && detail.reason !== 'inactive') {
-      showBoosterToast('Сейчас никто не может уползти', 1800);
+      showBoosterToast(t('toast.nobodyCanMove'), 1800);
     } else if (type === 'flip' && detail.reason === 'frozen') {
       // «Разворот» на скованную льдом змейку не действует — заряд не тратится
-      showBoosterToast('Змейка во льду — сначала расколи лёд', 1800);
+      showBoosterToast(t('toast.frozen'), 1800);
     } else if (type === 'flip' && detail.reason === 'asleep') {
       // «Разворот» на спящую змейку не действует — заряд не тратится
-      showBoosterToast('Змейка спит — выпусти змеек того же цвета', 1800);
+      showBoosterToast(t('toast.asleep'), 1800);
     } else if (type === 'flip' && detail.reason === 'locked') {
       // «Разворот» на запертую змейку не действует — заряд не тратится
-      showBoosterToast('Замок закрыт — сначала выпусти змейку с ключом', 1900);
+      showBoosterToast(t('toast.locked'), 1900);
     }
     return;
   }
@@ -940,13 +1000,13 @@ function buildWinTop(detail, playerTime) {
   const mode = detail && detail.mode ? String(detail.mode) : 'normal';
   const random = seededRandom(hashSeed(`${mode}:${level}:${worms}`));
 
-  const names = WIN_RIVAL_NAMES.slice();
+  const names = getRivalNames();
   const rivals = [];
   const factors = [0.78, 0.98, 1.22];
 
   for (let i = 0; i < factors.length; i += 1) {
     const nameIndex = Math.floor(random() * names.length);
-    const name = names.splice(nameIndex, 1)[0] || `Игрок ${i + 2}`;
+    const name = names.splice(nameIndex, 1)[0] || t('win.playerFallback', { n: i + 2 });
     const jitter = 0.94 + random() * 0.12;
     let time = Math.max(3, Math.round(worms * 1.35 * factors[i] * jitter * 10) / 10);
     // одинаковое время у двух строк выглядит как ошибка — разводим на 0.4 с
@@ -958,7 +1018,7 @@ function buildWinTop(detail, playerTime) {
     rivals.push({ name, time, me: false });
   }
 
-  const entries = rivals.concat([{ name: 'Вы', time: Math.max(0, playerTime), me: true }]);
+  const entries = rivals.concat([{ name: t('win.you'), time: Math.max(0, playerTime), me: true }]);
   entries.sort((a, b) => a.time - b.time);
   entries.forEach((entry, index) => {
     entry.rank = index + 1;
@@ -974,6 +1034,9 @@ function buildWinTop(detail, playerTime) {
 }
 
 /** Заполняет панель результата: название уровня, время, рекорд и топ-3. */
+/** Последние данные экрана победы — чтобы перерисовать его при смене языка. */
+let lastWinDetail = null;
+
 function renderWinStats(detail) {
   const info = detail || {};
   const time = Math.max(0, Number(info.time) || 0);
@@ -982,11 +1045,12 @@ function renderWinStats(detail) {
 
   if (dom.winLevelTitle) {
     dom.winLevelTitle.textContent = mode === 'daily'
-      ? 'Уровень дня'
-      : (mode === 'practice' ? 'Тренировка' : `Уровень ${level}`);
+      ? t('win.dailyTitle')
+      : (mode === 'practice' ? t('win.practiceTitle') : t('win.levelTitle', { n: level }));
   }
   if (dom.winLevelShape) {
-    const shape = mode === 'normal' ? String(info.shapeName || '') : '';
+    // названия фигур уровней есть только на русском — в английском режиме строку скрываем
+    const shape = mode === 'normal' && getLang() !== 'en' ? String(info.shapeName || '') : '';
     dom.winLevelShape.textContent = shape;
     dom.winLevelShape.hidden = !shape;
   }
@@ -1019,7 +1083,7 @@ function renderWinStats(detail) {
 
       const name = document.createElement('span');
       name.className = 'win-top__name';
-      name.textContent = entry.me ? 'Вы' : entry.name;
+      name.textContent = entry.me ? t('win.you') : entry.name;
 
       const value = document.createElement('span');
       value.className = 'win-top__time';
@@ -1037,6 +1101,8 @@ function showWinScreen(detail) {
   const overlay = dom.winOverlay;
   if (!overlay) return;
 
+  lastWinDetail = detail || {};
+
   hideWinToast();
   if (dom.winBossLabel) dom.winBossLabel.hidden = !(detail && detail.boss);
   renderWinStats(detail);
@@ -1044,12 +1110,12 @@ function showWinScreen(detail) {
   // «Тренировка»: главная кнопка запускает ещё один случайный уровень,
   // рядом появляется второстепенный возврат к обычному уровню
   const practice = !!(detail && detail.mode === 'practice');
-  if (dom.btnWinContinue) dom.btnWinContinue.textContent = practice ? 'Ещё тренировка' : 'Продолжить';
+  if (dom.btnWinContinue) dom.btnWinContinue.textContent = practice ? t('btn.practiceAgain') : t('btn.continue');
   if (dom.btnWinBack) dom.btnWinBack.hidden = !practice;
 
   // 200-й уровень: кампания пройдена, дальше начинается бесконечный режим
   if (detail && detail.finished) {
-    showWinToast('Кампания пройдена! Дальше — бесконечные уровни.', 4200);
+    showWinToast(t('toast.campaignDone'), 4200);
   }
 
   overlay.hidden = false;
@@ -1091,17 +1157,18 @@ async function handleAdContinue() {
   if (state.paused) setPaused(false);
   const ok = !!(result && result.ok);
   // реклама не досмотрена/недоступна — окно поражения остаётся, можно повторить
-  if (!ok) showBoosterToast('Реклама сейчас недоступна — попробуйте ещё раз', 2800);
+  if (!ok) showBoosterToast(t('toast.adUnavailable'), 2800);
   emit('game:adcontinue-result', { ok });
 }
 
-/** «Таблица лидеров»: в ВК открываем её с уровнем-счётом, вне ВК — подсказка. */
+/** «Таблица лидеров»: открываем через GamePush, вне платформы — подсказка. */
 async function handleLeaderboardClick() {
   if (leaderboardBusy) return;
   const level = state.level;
+  const hint = t('leaderboard.hint', { level });
 
   if (!state.vkReady) {
-    showWinToast(`Таблица лидеров доступна внутри ВКонтакте (Ваш рекорд: Уровень ${level})`, 3600);
+    showWinToast(hint, 3600);
     return;
   }
 
@@ -1109,9 +1176,9 @@ async function handleLeaderboardClick() {
   const ok = await showLeaderBoard(level);
   leaderboardBusy = false;
 
-  // метод недоступен (старый клиент и т.п.) — тоже показываем подсказку
+  // метод недоступен (SDK не загрузился и т.п.) — тоже показываем подсказку
   if (!ok) {
-    showWinToast(`Таблица лидеров доступна внутри ВКонтакте (Ваш рекорд: Уровень ${level})`, 3600);
+    showWinToast(hint, 3600);
   }
 }
 
@@ -1129,7 +1196,9 @@ function formatDailyDate(seed) {
   const month = Number(s.slice(4, 6));
   const day = Number(s.slice(6, 8));
   if (!year || !month || !day) return '';
-  return `${day} ${MONTHS_RU[month - 1] || ''} ${year}`.trim();
+  const months = getMonths();
+  if (getLang() === 'ru') return `${day} ${months[month - 1] || ''} ${year}`.trim();
+  return `${months[month - 1] || ''} ${day}, ${year}`.trim();
 }
 
 /** Сколько осталось до полуночи — «ЧЧ:ММ:СС». */
@@ -1151,9 +1220,7 @@ function refreshDailyPanel() {
   if (dom.dailyDate) dom.dailyDate.textContent = formatDailyDate(state.dailySeed);
   if (dom.dailyStatus) dom.dailyStatus.classList.toggle('is-done', done);
   if (dom.dailyStatusText) {
-    dom.dailyStatusText.textContent = done
-      ? 'Пройдено сегодня — награда получена'
-      : 'Не пройдено — забери награду!';
+    dom.dailyStatusText.textContent = t(done ? 'daily.statusDone' : 'daily.statusPending');
   }
   if (dom.dailyTimer) dom.dailyTimer.textContent = dailyCountdown();
   if (dom.btnDailyExit) dom.btnDailyExit.hidden = state.mode === 'normal';
@@ -1254,7 +1321,7 @@ function claimDailyReward() {
   state.dailySeed = seed;
 
   if (Number(state.lastDailyDone) === seed) {
-    return { ok: false, text: 'Награда за сегодня уже получена. Новое испытание — завтра!' };
+    return { ok: false, text: t('toast.dailyAlreadyDone') };
   }
 
   const type = BOOSTER_TYPES[Math.floor(Math.random() * BOOSTER_TYPES.length)];
@@ -1271,7 +1338,7 @@ function claimDailyReward() {
 
   if (dom.btnDaily) dom.btnDaily.classList.remove('is-ready');
   if (state.dailyOpen) refreshDailyPanel();
-  return { ok: true, type, text: `Награда дня: +1 заряд «${BOOSTER_NAMES[type] || type}»!` };
+  return { ok: true, type, text: t('toast.dailyReward', { name: boosterName(type) }) };
 }
 
 /* ---------- Обработчики ---------- */
@@ -1342,11 +1409,11 @@ function renderLevelGrid() {
     button.textContent = isLocked ? `${n} 🔒` : String(n);
 
     if (isLocked) {
-      button.setAttribute('aria-label', `Уровень ${n} закрыт. Пройдите предыдущий уровень`);
+      button.setAttribute('aria-label', t('level.lockedAria', { n }));
     } else if (n % 10 === 0) {
-      button.setAttribute('aria-label', `Босс-уровень ${n}`);
+      button.setAttribute('aria-label', t('level.bossAria', { n }));
     } else {
-      button.setAttribute('aria-label', `Перейти на уровень ${n}`);
+      button.setAttribute('aria-label', t('level.gotoAria', { n }));
     }
     button.setAttribute('aria-pressed', isActive ? 'true' : 'false');
     if (isActive) button.setAttribute('aria-current', 'true');
@@ -1381,7 +1448,7 @@ function selectLevel(level) {
   if (!Number.isFinite(n) || n < 1 || n > levelGridLimit()) return;
 
   if (n > state.maxUnlockedLevel) {
-    showBoosterToast('Пройдите предыдущий уровень, чтобы открыть', 2200);
+    showBoosterToast(t('toast.levelLocked'), 2200);
     return;
   }
 
@@ -1432,10 +1499,10 @@ function showSkinsNote(text, ms) {
 
 /** Текст на кнопке карточки скина. */
 function skinButtonLabel(progress, busy) {
-  if (busy) return 'Показ рекламы…';
-  if (progress.active) return 'Выбрано';
-  if (progress.unlocked) return 'Выбрать';
-  return `Открыть (${progress.watched}/${progress.adsRequired} 🎬)`;
+  if (busy) return t('skins.adLoading');
+  if (progress.active) return t('skins.selected');
+  if (progress.unlocked) return t('skins.select');
+  return t('skins.unlock', { watched: progress.watched, required: progress.adsRequired });
 }
 
 function videoIcon() {
@@ -1474,7 +1541,7 @@ function renderSkinShop() {
     const canvas = document.createElement('canvas');
     canvas.className = 'skin-preview';
     canvas.setAttribute('role', 'img');
-    canvas.setAttribute('aria-label', `Змейка в скине «${skin.name}»`);
+    canvas.setAttribute('aria-label', t('skins.previewAria', { name: skin.name }));
     card.appendChild(canvas);
 
     const info = document.createElement('div');
@@ -1599,7 +1666,7 @@ async function handleSkinAction(skinId) {
   // скин уже открыт — просто выбираем
   if (progress.unlocked) {
     setActiveSkin(skinId);
-    showSkinsNote(`Скин «${progress.name}» выбран`);
+    showSkinsNote(t('skins.chosen', { name: progress.name }));
     return;
   }
 
@@ -1619,15 +1686,47 @@ async function handleSkinAction(skinId) {
   renderSkinShop();
 
   if (result && result.ok && result.unlocked) {
-    showSkinsNote(`Скин «${progress.name}» открыт и выбран!`, 2800);
+    showSkinsNote(t('skins.unlocked', { name: progress.name }), 2800);
   } else if (result && result.ok) {
-    showSkinsNote(`Просмотр засчитан: ${result.watched}/${result.required} 🎬`, 2400);
+    showSkinsNote(t('skins.watched', { watched: result.watched, required: result.required }), 2400);
   } else {
-    showSkinsNote('Реклама не была просмотрена. Попробуйте ещё раз', 2800);
+    showSkinsNote(t('skins.adFail'), 2800);
+  }
+}
+
+/** Перерисовывает все динамические надписи после смены языка. */
+function refreshLocalizedUi() {
+  renderLevelBadges();
+  renderBoosters();
+  renderLevelGrid();
+  refreshDailyPanel();
+  setHearts(state.hearts);
+
+  if (dom.btnSound) {
+    dom.btnSound.setAttribute('aria-label', t(state.muted ? 'btn.soundOff' : 'btn.soundOn'));
+  }
+  if (dom.btnPause) {
+    dom.btnPause.setAttribute('aria-label', t(state.paused ? 'btn.resume' : 'btn.pause'));
+  }
+  if (state.shopOpen) renderSkinShop();
+
+  // открытый экран победы тоже переводим
+  if (dom.winOverlay && dom.winOverlay.classList.contains('is-open') && lastWinDetail) {
+    // бейдж «Новый рекорд!» уже записан в сохранение — сохраняем его видимость
+    const recordHidden = dom.winRecordBadge ? dom.winRecordBadge.hidden : true;
+    renderWinStats(lastWinDetail);
+    if (dom.winRecordBadge) dom.winRecordBadge.hidden = recordHidden;
+    const practice = lastWinDetail.mode === 'practice';
+    if (dom.btnWinContinue) {
+      dom.btnWinContinue.textContent = practice ? t('btn.practiceAgain') : t('btn.continue');
+    }
   }
 }
 
 function bindEvents() {
+  // смена языка (GamePush / ?lang=) — обновляем динамические надписи
+  window.addEventListener('i18n:change', refreshLocalizedUi);
+
   if (dom.btnSound) {
     dom.btnSound.addEventListener('click', () => setMuted(!state.muted));
   }
@@ -1780,6 +1879,11 @@ function bindEvents() {
     if (!state.paused) setPaused(true);
   });
   window.addEventListener('vk:viewrestore', () => boosterTick());
+  // GamePush подключился позже старта (js/vk.js → событие vk:ready)
+  window.addEventListener('vk:ready', () => {
+    state.vkReady = true;
+    void syncCloudProgress();
+  });
 
   // внешние изменения интерфейса (например, из game.js)
   window.addEventListener('game:levelchange', (event) => {
@@ -1811,6 +1915,10 @@ function bindEvents() {
     const detail = event.detail || {};
     showWinScreen(detail);
 
+    // Interstitial-реклама (GamePush): с задержкой, чтобы экран победы уже появился.
+    // Вне GamePush (обычный браузер) реклама не показывается.
+    window.setTimeout(() => { void showWinInterstitial(detail); }, 900);
+
     // победа на обычном уровне N открывает N + 1 (уже открытые уровни не закрываются)
     if (detail.mode === 'normal' || detail.mode === undefined) {
       raiseMaxUnlocked(detail.level + 1);
@@ -1821,7 +1929,7 @@ function bindEvents() {
       const reward = claimDailyReward();
       showWinToast(reward.text, reward.ok ? 4200 : 3600);
     } else if (detail.mode === 'practice') {
-      showWinToast('Тренировка пройдена! «Ещё тренировка» — новый клубок', 3800);
+      showWinToast(t('toast.practiceDone'), 3800);
     }
   });
 
@@ -1829,7 +1937,7 @@ function bindEvents() {
   window.addEventListener('game:locked', () => {
     if (state.paused) return;
     if (state.boosterMode === 'flip') return;   // у режима «Разворот» свой текст
-    showBoosterToast('Замок закрыт: сначала выпусти змейку с ключом', 2200);
+    showBoosterToast(t('toast.lockedLevel'), 2200);
   });
 
   // запрет системного масштабирования жестами
@@ -1942,7 +2050,11 @@ async function boot() {
   if (state.boosterMode) emit('game:boostermode', { mode: state.boosterMode });
 
   state.vkReady = await initVK();
-  // заряды бустеров: объединяем локальное сохранение с VK Storage
+  if (state.vkReady) {
+    // облачное сохранение уже объединено с localStorage — применяем звук из него
+    setMuted(readSoundPreference());
+  }
+  // заряды бустеров: объединяем локальное сохранение с облаком GamePush
   void syncBoostersFromCloud();
   // «Уровень дня»: дата последней награды — чтобы не выдать её дважды за день
   try {
